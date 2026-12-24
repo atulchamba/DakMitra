@@ -9,7 +9,7 @@ const { execFileSync } = require('child_process');
 const ROOT = path.join(__dirname, '..');
 
 // 1. Syntax check every JS and GS file
-const jsFiles = ['site-config.js', 'demo-data.js', 'app.js', 'sw.js'];
+const jsFiles = ['site-config.js', 'strings.js', 'demo-data.js', 'app.js', 'sw.js'];
 const gsFiles = fs.readdirSync(path.join(ROOT, 'apps-script'))
   .filter((f) => f.endsWith('.gs'))
   .map((f) => path.join('apps-script', f));
@@ -157,3 +157,52 @@ for (const { rel, src } of gsSources) {
   }
 }
 console.log(`PASS: All internal Apps Script helper calls resolve (${gsDefined.size} functions defined).`);
+
+// 10. Phase 1 checks: strings.js, canonical role mapping, clerk/owner detection, safeguards, SW v17
+const strSandbox = { window: {} };
+vm.createContext(strSandbox);
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'strings.js'), 'utf8'), strSandbox);
+assert.ok(strSandbox.window.DAKMITRA_STRINGS.NAV.SAVED, 'Expected strings.js NAV.SAVED');
+assert.strictEqual(strSandbox.window.DAKMITRA_STRINGS.LABELS.WHATSAPP_NO, 'WhatsApp number');
+
+const mockState = {
+  interventions: [
+    { Active: 'TRUE', Name: 'Diary', CoordinatorEmail: 'diary@test.in', AssistantEmail: '' },
+    { Active: 'TRUE', Name: 'Dispatch', CoordinatorEmail: '', AssistantEmail: 'desp@test.in' }
+  ],
+  memberships: [
+    { Active: 'TRUE', OfficeId: 'off-dpo-chamba', Role: 'Admin', Email: 'admin1@test.in' }
+  ],
+  props: { OWNER_EMAIL: 'owner@test.in' }
+};
+const authSandbox = {
+  console, Date, Math, String, Number, Object, Array, RegExp, JSON,
+  Utilities: { formatDate: (d) => d.toISOString().slice(0, 10) },
+  PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => mockState.props[k] || '' }) },
+  readRecords_: (name) => (name === 'Interventions' ? mockState.interventions : name === 'Memberships' ? mockState.memberships : [])
+};
+vm.createContext(authSandbox);
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'apps-script', 'Config.gs'), 'utf8'), authSandbox);
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'apps-script', 'Core.gs'), 'utf8'), authSandbox);
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'apps-script', 'Auth.gs'), 'utf8'), authSandbox);
+
+assert.strictEqual(authSandbox.normalizeAppRole_('Admin'), 'Administrator');
+assert.strictEqual(authSandbox.normalizeAppRole_('Officer'), 'Publisher');
+assert.strictEqual(authSandbox.normalizeAppRole_('Clerk'), 'Uploader');
+assert.strictEqual(authSandbox.normalizeAppRole_('Coordinator'), 'Uploader');
+assert.strictEqual(authSandbox.isDiaryClerkFor_({ Email: 'diary@test.in', Designation: 'Clerk' }, {}), true);
+assert.strictEqual(authSandbox.isDespatchClerkFor_({ Email: 'desp@test.in', Designation: 'Clerk' }, {}), true);
+assert.strictEqual(authSandbox.isDespatchClerkFor_({ Email: 'other@test.in', Designation: 'Despatch Assistant' }, {}), true);
+assert.strictEqual(authSandbox.isWebsiteOwner_('owner@test.in'), true);
+assert.strictEqual(authSandbox.isWebsiteOwner_('other@test.in'), false);
+assert.throws(() => authSandbox.assertNotSelfRemoval_({ email: 'a@test.in' }, 'A@TEST.IN'), /cannot remove your own/);
+assert.throws(() => authSandbox.assertNotLastAdmin_('admin1@test.in', 'off-dpo-chamba'), /At least one active Administrator/);
+mockState.memberships.push({ Active: 'TRUE', OfficeId: 'off-dpo-chamba', Role: 'Administrator', Email: 'admin2@test.in' });
+assert.doesNotThrow(() => authSandbox.assertNotLastAdmin_('admin1@test.in', 'off-dpo-chamba'));
+
+const htmlSrc = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+const swSrc = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+assert.ok(htmlSrc.includes('strings.js?v=17'), 'Expected strings.js?v=17 in index.html');
+assert.ok(htmlSrc.includes('#0E5A4F'), 'Expected evergreen #0E5A4F theme-color');
+assert.ok(swSrc.includes('dakmitra-shell-v17') && swSrc.includes('SKIP_WAITING'), 'Expected SW v17 with SKIP_WAITING');
+console.log('PASS: Phase 1 strings, canonical role mapping, clerk/owner detection, safeguards, and SW v17 verified.');

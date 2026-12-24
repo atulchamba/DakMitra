@@ -7,16 +7,23 @@
 
 (function () {
   const CFG = window.DAKMITRA_CONFIG || {};
+  const STR = window.DAKMITRA_STRINGS || {};
   const IS_DEMO = !CFG.API_URL;
   const SESSION_KEY = 'dakmitra-live-session-v1';
+  const SAVED_KEY = 'dakmitra-saved-v1';
+  const THEME_KEY = 'dakmitra-theme-v1';
   const FORMATS = ['Letter', 'Office Memorandum', 'Office Order', 'D.O. Letter', 'U.O. Note', 'Endorsement'];
   const PRIORITIES = ['Most Immediate', 'Immediate', 'Urgent', 'Time-bound', 'Ordinary'];
   const INWARD_MODES = ['Email', 'Post', 'By hand', 'WhatsApp/Digital', 'Fax', 'Other'];
   const RECIPIENT_STATUSES = ['Sent', 'Received', 'Replied', 'Accepted', 'Returned'];
-  const ROLES = ['Clerk', 'Coordinator', 'Assistant', 'Officer', 'Admin'];
+  const ROLES = ['Uploader', 'Publisher', 'Administrator', 'Clerk', 'Coordinator', 'Assistant', 'Officer', 'Admin'];
 
   const state = {
     view: 'public',
+    pendingView: '',
+    scrollPositions: {},
+    installPrompt: null,
+    swWaiting: null,
     session: null,
     user: null,
     activeOfficeId: 'off-dpo-chamba',
@@ -54,6 +61,82 @@
     gisPromise: null,
     gisRenderedFor: ''
   };
+
+  /* -------------------- Icons, Theme, Saved & Browser Guards -------------------- */
+  const ICON_PATHS = {
+    home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/>',
+    search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+    bookmark: '<path d="M6 4h12a1 1 0 0 1 1 1v16l-7-4-7 4V5a1 1 0 0 1 1-1z"/>',
+    bookmarkFill: '<path d="M6 4h12a1 1 0 0 1 1 1v16l-7-4-7 4V5a1 1 0 0 1 1-1z" fill="currentColor"/>',
+    doc: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h6"/>',
+    mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+    inbox: '<path d="M4 13h4l2 3h4l2-3h4"/><path d="M5.5 5h13L21 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-6z"/>',
+    send: '<path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+    settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.09a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+    globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+    more: '<circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/>',
+    camera: '<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>',
+    paperclip: '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
+    list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+    check: '<path d="m20 6-11 11-5-5"/>',
+    sparkles: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>',
+    logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>',
+    users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+    download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>',
+    chevronRight: '<path d="m9 18 6-6-6-6"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2m-7.07-14.93 1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2m-14.93 7.07 1.41-1.41m11.32-11.32 1.41-1.41"/>'
+  };
+  function icon(name, cls) {
+    const p = ICON_PATHS[name] || ICON_PATHS.doc;
+    return `<svg class="ico-svg${cls ? ' ' + cls : ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
+  }
+
+  function roleLabel(r) {
+    return (STR.ROLES && STR.ROLES[r]) || r || '';
+  }
+
+  function readThemePref() {
+    try {
+      const v = localStorage.getItem(THEME_KEY);
+      return (v === 'light' || v === 'dark') ? v : 'system';
+    } catch (e) { return 'system'; }
+  }
+  function applyTheme(mode) {
+    const clean = (mode === 'light' || mode === 'dark') ? mode : 'system';
+    try { localStorage.setItem(THEME_KEY, clean); } catch (e) {}
+    if (clean === 'system') document.documentElement.removeAttribute('data-theme');
+    else document.documentElement.setAttribute('data-theme', clean);
+  }
+  applyTheme(readThemePref());
+
+  function getSavedIds() {
+    try {
+      const arr = JSON.parse(localStorage.getItem(SAVED_KEY) || '[]');
+      return Array.isArray(arr) ? arr : [];
+    } catch (e) { return []; }
+  }
+  function isDocSaved(id) {
+    return getSavedIds().includes(String(id));
+  }
+  function toggleSavedDoc(id) {
+    const sid = String(id);
+    const list = getSavedIds();
+    const idx = list.indexOf(sid);
+    let saved = false;
+    if (idx >= 0) list.splice(idx, 1);
+    else { list.unshift(sid); saved = true; }
+    try { localStorage.setItem(SAVED_KEY, JSON.stringify(list.slice(0, 200))); } catch (e) {}
+    return saved;
+  }
+
+  function isInAppBrowser() {
+    const ua = navigator.userAgent || '';
+    return /FBAN|FBAV|Instagram|Line\/|MicroMessenger|WhatsApp|; wv\)/i.test(ua);
+  }
 
   /* -------------------- Utilities -------------------- */
   function $(id) { return document.getElementById(id); }
@@ -383,71 +466,79 @@
   function renderNav() {
     const loggedIn = !!state.user;
     const c = countsForOffice();
+    const N = STR.NAV || {};
+    const lettersCount = (c.overdueOut || 0) + (c.reviewInward || 0);
     const items = loggedIn ? [
       { section: 'Office Desk' },
-      { id: 'desk', label: 'Today Desk', ico: '◫', badge: c.overdueOut || '', alert: !!c.overdueOut },
-      { id: 'inward', label: 'Inward Diary', ico: '↙', badge: c.reviewInward || '' },
-      { id: 'outward', label: 'Outward Dispatch', ico: '↗', badge: c.overdueOut || '', alert: !!c.overdueOut },
-      { id: 'verbal', label: 'Verbal Directions', ico: '◔', badge: c.openVerbal || '' },
+      { id: 'desk', label: N.HOME || 'Home', ico: 'home', badge: c.overdueOut || '', alert: !!c.overdueOut },
+      { id: 'inward', label: N.INWARD || 'Diary Register', ico: 'inbox', badge: c.reviewInward || '' },
+      { id: 'outward', label: N.OUTWARD || 'Despatch Register', ico: 'send', badge: c.overdueOut || '', alert: !!c.overdueOut },
+      { id: 'verbal', label: N.VERBAL || 'Verbal Directions', ico: 'clock', badge: c.openVerbal || '' },
       { section: 'Drafting & Archive' },
-      { id: 'draft', label: 'AI Draft & Letterhead', ico: '✎', badge: c.pendingDrafts || '' },
-      { id: 'search', label: 'Search Scans', ico: '⌕' },
-      { id: 'admin', label: 'Offices & Admin', ico: '⚙' },
+      { id: 'draft', label: N.DRAFT || 'Write a Letter', ico: 'edit', badge: c.pendingDrafts || '' },
+      { id: 'search', label: N.SEARCH || 'Search', ico: 'search' },
+      { id: 'admin', label: N.ADMIN || 'Staff & Offices', ico: 'settings' },
       { section: 'Public' },
-      { id: 'public', label: 'Public Circulars', ico: '◎' }
+      { id: 'public', label: N.PUBLIC_SITE || 'Public Website', ico: 'globe' },
+      { id: 'saved', label: N.SAVED || 'Saved', ico: 'bookmark', badge: getSavedIds().length || '' },
+      { id: 'more', label: N.MORE || 'More', ico: 'more' }
     ] : [
       { section: 'Portal' },
-      { id: 'public', label: 'Public Circulars', ico: '◎' },
-      { id: 'search', label: 'Quick Search', ico: '⌕' }
+      { id: 'public', label: N.HOME || 'Home', ico: 'home' },
+      { id: 'search', label: N.BROWSE || 'Browse', ico: 'search' },
+      { id: 'saved', label: N.SAVED || 'Saved', ico: 'bookmark', badge: getSavedIds().length || '' },
+      { id: 'more', label: N.MORE || 'More', ico: 'more' }
     ];
 
     $('sideNav').innerHTML = items.map((it) => {
       if (it.section) return `<div class="rail-section">${esc(it.section)}</div>`;
       return `<button type="button" class="nav-item${state.view === it.id ? ' active' : ''}" data-nav="${it.id}">
-        <span class="nav-item-label"><span>${it.ico}</span><span>${esc(it.label)}</span></span>
+        <span class="nav-item-label">${icon(it.ico, 'sm')}<span>${esc(it.label)}</span></span>
         ${it.badge ? `<span class="nav-count${it.alert ? ' alert' : ''}">${it.badge}</span>` : ''}
       </button>`;
     }).join('');
 
-    const mob = loggedIn
-      ? [
-          { id: 'desk', label: 'Desk', ico: '◫' },
-          { id: 'inward', label: 'Inward', ico: '↙' },
-          { id: 'verbal', label: 'Verbal', ico: '◔' },
-          { id: 'outward', label: 'Outward', ico: '↗' },
-          { id: 'draft', label: 'Draft', ico: '✎' }
-        ]
-      : [
-          { id: 'public', label: 'Circulars', ico: '◎' },
-          { id: 'search', label: 'Search', ico: '⌕' },
-          { id: '_signin', label: 'Sign in', ico: '⎆' }
-        ];
-    $('bottomNav').style.gridTemplateColumns = `repeat(${mob.length}, 1fr)`;
-    $('bottomNav').innerHTML = mob.map((m) =>
-      `<button type="button" class="bnav-btn${state.view === m.id ? ' active' : ''}" data-nav="${m.id}">
-        <span class="ico" aria-hidden="true">${m.ico}</span><span>${esc(m.label)}</span>
-      </button>`
-    ).join('');
+    const bnav = $('bottomNav');
+    if (loggedIn) {
+      bnav.classList.remove('cols-4');
+      bnav.style.gridTemplateColumns = '';
+      bnav.innerHTML = [
+        `<button type="button" class="bnav-btn${state.view === 'desk' ? ' active' : ''}" data-nav="desk">${icon('home')}<span class="bnav-lbl">${esc(N.HOME || 'Home')}</span></button>`,
+        `<button type="button" class="bnav-btn${state.view === 'inward' ? ' active' : ''}" data-nav="inward">${icon('doc')}<span class="bnav-lbl">${esc(N.DOCUMENTS || 'Documents')}</span></button>`,
+        `<div class="bnav-fab-wrap"><button type="button" class="bnav-fab" data-open-sheet="1" aria-label="${esc(N.ADD || 'Add')}">${icon('plus', 'lg')}</button></div>`,
+        `<button type="button" class="bnav-btn${state.view === 'outward' ? ' active' : ''}" data-nav="outward">${icon('mail')}${lettersCount ? `<span class="bnav-badge">${lettersCount > 99 ? '99+' : lettersCount}</span>` : ''}<span class="bnav-lbl">${esc(N.LETTERS || 'Letters')}</span></button>`,
+        `<button type="button" class="bnav-btn${['more', 'verbal', 'draft', 'search', 'admin', 'public', 'saved'].includes(state.view) ? ' active' : ''}" data-nav="more">${icon('more')}<span class="bnav-lbl">${esc(N.MORE || 'More')}</span></button>`
+      ].join('');
+    } else {
+      bnav.classList.add('cols-4');
+      bnav.style.gridTemplateColumns = '';
+      bnav.innerHTML = [
+        `<button type="button" class="bnav-btn${state.view === 'public' ? ' active' : ''}" data-nav="public">${icon('home')}<span class="bnav-lbl">${esc(N.HOME || 'Home')}</span></button>`,
+        `<button type="button" class="bnav-btn${state.view === 'search' ? ' active' : ''}" data-nav="search">${icon('search')}<span class="bnav-lbl">${esc(N.BROWSE || 'Browse')}</span></button>`,
+        `<button type="button" class="bnav-btn${state.view === 'saved' ? ' active' : ''}" data-nav="saved">${icon('bookmark')}<span class="bnav-lbl">${esc(N.SAVED || 'Saved')}</span></button>`,
+        `<button type="button" class="bnav-btn${state.view === 'more' ? ' active' : ''}" data-nav="more">${icon('more')}<span class="bnav-lbl">${esc(N.MORE || 'More')}</span></button>`
+      ].join('');
+    }
 
     const sw = $('officeSwitcher');
     if (loggedIn && state.memberships.length) {
       sw.hidden = false;
       sw.innerHTML = state.memberships.map((m) =>
-        `<option value="${esc(m.officeId)}"${m.officeId === state.activeOfficeId ? ' selected' : ''}>${esc(m.shortName)} (${esc(m.role)})</option>`
+        `<option value="${esc(m.officeId)}"${m.officeId === state.activeOfficeId ? ' selected' : ''}>${esc(m.shortName)} (${esc(roleLabel(m.role))})</option>`
       ).join('');
     } else {
       sw.hidden = true;
     }
 
-    $('authBtn').textContent = loggedIn ? 'Sign out' : 'Sign in with Google';
+    $('authBtn').textContent = loggedIn ? (N.EXIT_PUBLIC || 'Sign out') : (STR.AUTH && STR.AUTH.SIGN_IN_GOOGLE) || 'Sign in with Google';
     $('authBtn').title = loggedIn ? `Signed in as ${state.user.fullName} (${state.user.email})` : 'Sign in with your registered Google account';
     $('authBtn').className = loggedIn ? 'btn btn-secondary btn-sm' : 'btn btn-seal btn-sm';
     const badge = $('modeBadge');
     badge.textContent = IS_DEMO ? 'Demo' : 'Live';
     badge.hidden = false;
-    badge.style.background = IS_DEMO ? '' : 'var(--sage-soft)';
-    badge.style.color = IS_DEMO ? '' : 'var(--sage)';
-    badge.style.borderColor = IS_DEMO ? '' : '#b5dfd0';
+    badge.style.background = IS_DEMO ? '' : 'var(--seal-soft)';
+    badge.style.color = IS_DEMO ? '' : 'var(--primary)';
+    badge.style.borderColor = IS_DEMO ? '' : 'var(--seal-border)';
   }
 
   /* -------------------- View 1: Public Circulars -------------------- */
@@ -501,6 +592,7 @@
             ${d.summary ? `<p class="doc-summary">${esc(d.summary)}</p>` : ''}
             <div class="doc-actions">
               <button type="button" class="btn btn-sm" data-open-pub="${esc(d.id)}">View details</button>
+              <button type="button" class="btn btn-secondary btn-sm btn-saved${isDocSaved(d.id) ? ' saved' : ''}" data-toggle-save="${esc(d.id)}" aria-pressed="${isDocSaved(d.id) ? 'true' : 'false'}">${icon(isDocSaved(d.id) ? 'bookmarkFill' : 'bookmark', 'sm')}<span>${isDocSaved(d.id) ? 'Saved' : 'Save'}</span></button>
               <button type="button" class="btn btn-secondary btn-sm" data-copy-link="${esc(d.id)}">Copy link</button>
               <button type="button" class="btn btn-ghost btn-sm" data-wa-share="${esc(d.id)}">WhatsApp</button>
             </div>
@@ -840,19 +932,19 @@
     $('mainContent').innerHTML = `
       <div class="view-head">
         <div>
-          <h1>Outward (Dispatch) Register</h1>
-          <p>Manual dispatch number (duplicate-blocked), multi-office tracking (<em>Sent → Received → Replied → Accepted / Returned</em>), and overdue alerts.</p>
+          <h1>Outward (Despatch) Register</h1>
+          <p>Manual despatch number (duplicate-blocked), multi-office tracking (<em>Sent → Received → Replied → Accepted / Returned</em>), and overdue alerts.</p>
         </div>
         <div class="head-actions">
-          <button type="button" class="btn btn-secondary btn-sm" id="outCsvBtn">↓ Export CSV</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="outCsvBtn">${icon('download', 'sm')} Export CSV</button>
         </div>
       </div>
 
       <section class="panel">
-        <div class="panel-head"><h2>Dispatch New Letter</h2>${pf.draftId ? `<span class="badge b-sage">Linked to approved draft</span>` : ''}</div>
+        <div class="panel-head"><h2>Despatch New Letter</h2>${pf.draftId ? `<span class="badge b-sage">Linked to approved draft</span>` : ''}</div>
         <form id="outwardForm" class="form-grid">
           <div class="field">
-            <label for="outNo">Dispatch No. (manual) *</label>
+            <label for="outNo">Despatch No. (manual) *</label>
             <input id="outNo" class="mono" required placeholder="e.g. OUT-2026-311">
           </div>
           <div class="field">
@@ -1558,7 +1650,7 @@
             ${refOpts.total === 0 ? '<p class="tiny muted" style="margin:6px 0 0">No received letters logged for this office yet — you can upload a file below.</p>' : ''}
 
             <div class="ref-upload-row">
-              <label class="btn btn-secondary btn-sm ref-file-label" for="dfRefFile">📎 Upload letter / file</label>
+              <label class="btn btn-secondary btn-sm ref-file-label" for="dfRefFile">${icon('paperclip', 'sm')} Upload letter / file</label>
               <input id="dfRefFile" type="file" accept=".pdf,image/jpeg,image/png,image/webp,text/plain" hidden>
               <button type="button" class="btn btn-seal btn-sm" id="dfReplyFillBtn"${hasAnyRef ? '' : ' disabled'} title="Use AI to fill Subject, Ref., Intervention, and Addressee (To)">↩ Reply</button>
             </div>
@@ -1606,7 +1698,7 @@
             <div class="field-head">
               <label for="dfAddr">Addressee (To)</label>
               <div class="field-head-actions">
-                <button type="button" class="btn btn-secondary btn-xs" id="pickToBtn">☰ Select recipients</button>
+                <button type="button" class="btn btn-secondary btn-xs" id="pickToBtn">${icon('list', 'sm')} Select recipients</button>
                 <button type="button" class="btn btn-ghost btn-xs" id="saveToBtn" title="Save new lines in this box to DispatchRecipients">+ Save new</button>
               </div>
             </div>
@@ -2172,13 +2264,13 @@
       </div>
 
       <section class="panel">
-        <div class="panel-head"><h2>Register Staff Member (Multi-Office Ready)</h2></div>
+        <div class="panel-head"><h2>Register Staff (Multi-Office Ready)</h2></div>
         <form id="memForm" class="form-grid">
           <div class="field"><label for="memName">Full name *</label><input id="memName" required placeholder="e.g. Rajesh Kumar"></div>
           <div class="field"><label for="memEmail">Registered Google email *</label><input id="memEmail" type="email" required placeholder="rajesh@gmail.com"></div>
-          <div class="field"><label for="memRole">Role</label><select id="memRole">${ROLES.map((r) => `<option value="${r}">${r}</option>`).join('')}</select></div>
+          <div class="field"><label for="memRole">Role</label><select id="memRole"><option value="Uploader">Uploader</option><option value="Publisher">Publisher</option><option value="Administrator">Administrator</option></select></div>
           <div class="field"><label for="memOffice">Assign to office</label><select id="memOffice">${allOffices.map((o) => `<option value="${esc(o.OfficeId)}"${o.OfficeId === off.OfficeId ? ' selected' : ''}>${esc(o.ShortName)}</option>`).join('')}</select></div>
-          <div class="form-full" style="text-align:right"><button type="submit" class="btn btn-sm" id="memSaveBtn">+ Add Membership</button></div>
+          <div class="form-full" style="text-align:right"><button type="submit" class="btn btn-sm" id="memSaveBtn">+ Add Staff</button></div>
         </form>
       </section>
 
@@ -2479,9 +2571,33 @@
     }
   }
 
-  function openAuthModal() {
+  function openAuthModal(returnView) {
+    if (returnView && returnView !== 'public' && returnView !== 'search' && returnView !== 'saved' && returnView !== 'more') {
+      state.pendingView = returnView;
+    }
+    const warn = $('inAppBrowserWarn');
+    if (warn) warn.hidden = !isInAppBrowser();
     $('authModal').hidden = false;
     renderGoogleSignInState();
+  }
+
+  async function switchAccount() {
+    const keepView = (state.view && state.view !== 'public') ? state.view : 'desk';
+    state.pendingView = keepView;
+    if (window.google && window.google.accounts && window.google.accounts.id) {
+      try { window.google.accounts.id.disableAutoSelect(); } catch (e) {}
+    }
+    if (!IS_DEMO && state.session) {
+      try { await apiCall('auth.signOut', {}); } catch (e) {}
+      clearLiveSession();
+    }
+    stopPolling();
+    state.user = null;
+    state.memberships = [];
+    state.searchResultsLive = null;
+    state.gisRenderedFor = '';
+    renderAll();
+    openAuthModal(keepView);
   }
 
   async function handleGoogleCredential(response) {
@@ -2498,10 +2614,11 @@
       saveLiveSession();
       await refreshWorkspaceLive();
       startPolling();
-      state.view = 'desk';
+      const target = state.pendingView || 'desk';
+      state.pendingView = '';
       $('authModal').hidden = true;
       $('googleStatusNote').textContent = '';
-      renderAll();
+      navigateTo(target, { replace: true });
       toast(`Signed in as ${state.user.fullName}`);
     } catch (err) {
       $('googleStatusNote').textContent = '';
@@ -2519,35 +2636,240 @@
         officeId: oid, shortName: (officeById(oid) || {}).ShortName || oid, role: person.Role
       }));
       state.activeOfficeId = state.memberships[0].officeId;
-      state.view = 'desk';
+      const target = state.pendingView || 'desk';
+      state.pendingView = '';
       $('authModal').hidden = true;
-      renderAll();
+      navigateTo(target, { replace: true });
       toast(`Signed in as ${person.FullName}`);
     });
   }
 
-  /* -------------------- Router & Global Delegation -------------------- */
-  function renderView() {
+  /* -------------------- View: Saved (Device-Only Favourites) -------------------- */
+  function renderSaved() {
+    const ids = getSavedIds();
+    const allDocs = publicDocuments();
+    const savedDocs = ids.map((id) => allDocs.find((d) => String(d.id) === String(id))).filter(Boolean);
+    const S = STR.SAVED || {};
+    $('mainContent').innerHTML = `
+      <div class="view-head">
+        <div>
+          <h1>${esc(S.TITLE || 'Saved on this device')}</h1>
+          <p>${esc(S.SUB || 'Favourites are stored only on this phone or computer.')}</p>
+        </div>
+        ${savedDocs.length ? `<div class="head-actions"><button type="button" class="btn btn-secondary btn-sm" id="clearSavedBtn">Clear saved</button></div>` : ''}
+      </div>
+      ${savedDocs.length ? `
+        <div class="cards-grid">${savedDocs.map((d) => `
+          <article class="doc-card">
+            <div class="doc-card-top">
+              <span class="serial-stamp">${esc(d.serial)}</span>
+              <span class="badge b-neutral">${esc(d.format)}</span>
+            </div>
+            <h3 data-open-pub="${esc(d.id)}">${esc(d.title)}</h3>
+            <div class="doc-meta">
+              <span>${esc(d.office)}</span>
+              ${d.dateLabel ? `<span class="mono">${esc(d.dateLabel)}</span>` : ''}
+            </div>
+            <div class="doc-actions">
+              <button type="button" class="btn btn-sm" data-open-pub="${esc(d.id)}">View details</button>
+              <button type="button" class="btn btn-secondary btn-sm btn-saved saved" data-toggle-save="${esc(d.id)}">${icon('bookmarkFill', 'sm')}<span>Saved</span></button>
+              <button type="button" class="btn btn-ghost btn-sm" data-wa-share="${esc(d.id)}">WhatsApp</button>
+            </div>
+          </article>`).join('')}</div>
+      ` : `
+        <div class="empty-state">
+          <p style="margin:0 0 12px">${esc(S.EMPTY || 'Nothing saved yet. Tap Save on any public document to keep it here for quick offline access.')}</p>
+          <button type="button" class="btn btn-sm" data-nav="public">Browse public documents</button>
+        </div>
+      `}
+    `;
+    const clr = $('clearSavedBtn');
+    if (clr) {
+      clr.addEventListener('click', () => {
+        try { localStorage.setItem(SAVED_KEY, '[]'); } catch (e) {}
+        renderAll();
+        toast('Cleared saved documents on this device.');
+      });
+    }
+  }
+
+  /* -------------------- View: More Hub -------------------- */
+  function renderMore() {
+    const loggedIn = !!state.user;
+    const N = STR.NAV || {};
+    const theme = readThemePref();
+    const curOff = loggedIn ? activeOffice() : null;
+    const curMem = loggedIn ? state.memberships.find((m) => m.officeId === state.activeOfficeId) : null;
+
+    $('mainContent').innerHTML = `
+      <div class="view-head">
+        <div>
+          <h1>${esc(N.MORE || 'More')}</h1>
+          <p>${loggedIn ? `${esc(state.user.fullName)} · ${esc(state.user.email)}${curOff ? ` · ${esc(curOff.ShortName)} (${esc(roleLabel(curMem && curMem.role))})` : ''}` : 'Samagra Shiksha · DIET Saru, Chamba (H.P.)'}</p>
+        </div>
+      </div>
+
+      ${loggedIn ? `
+        <div class="hub-list" style="margin-bottom:14px">
+          <button type="button" class="hub-row" data-nav="verbal"><span class="hub-row-left">${icon('clock')}<span><strong>${esc(N.VERBAL || 'Verbal Directions')}</strong><div class="hub-row-sub">Quick capture: who, what, due date</div></span></span>${icon('chevronRight', 'sm')}</button>
+          <button type="button" class="hub-row" data-nav="draft"><span class="hub-row-left">${icon('edit')}<span><strong>${esc(N.DRAFT || 'Write a Letter')}</strong><div class="hub-row-sub">AI drafting &amp; official letterhead PDF</div></span></span>${icon('chevronRight', 'sm')}</button>
+          <button type="button" class="hub-row" data-nav="search"><span class="hub-row-left">${icon('search')}<span><strong>${esc(N.SEARCH || 'Search')}</strong><div class="hub-row-sub">Search numbers, subjects, and scanned text</div></span></span>${icon('chevronRight', 'sm')}</button>
+          <button type="button" class="hub-row" data-nav="admin"><span class="hub-row-left">${icon('users')}<span><strong>${esc(N.ADMIN || 'Staff & Offices')}</strong><div class="hub-row-sub">Office letterheads, interventions, and staff</div></span></span>${icon('chevronRight', 'sm')}</button>
+          <button type="button" class="hub-row" data-nav="public"><span class="hub-row-left">${icon('globe')}<span><strong>${esc(N.PUBLIC_SITE || 'Public Website')}</strong><div class="hub-row-sub">View published circulars as a visitor</div></span></span>${icon('chevronRight', 'sm')}</button>
+          <button type="button" class="hub-row" data-nav="saved"><span class="hub-row-left">${icon('bookmark')}<span><strong>${esc(N.SAVED || 'Saved')}</strong><div class="hub-row-sub">${getSavedIds().length} item(s) saved on this device</div></span></span>${icon('chevronRight', 'sm')}</button>
+        </div>
+      ` : `
+        <div class="hub-list" style="margin-bottom:14px">
+          <button type="button" class="hub-row" data-nav="_signin"><span class="hub-row-left">${icon('users')}<span><strong>${esc((STR.AUTH && STR.AUTH.SIGN_IN_GOOGLE) || 'Sign in with Google')}</strong><div class="hub-row-sub">Open your office desk and registers</div></span></span>${icon('chevronRight', 'sm')}</button>
+          <button type="button" class="hub-row" data-nav="public"><span class="hub-row-left">${icon('globe')}<span><strong>Public Circulars</strong><div class="hub-row-sub">Browse all published office documents</div></span></span>${icon('chevronRight', 'sm')}</button>
+          <button type="button" class="hub-row" data-nav="saved"><span class="hub-row-left">${icon('bookmark')}<span><strong>${esc(N.SAVED || 'Saved')}</strong><div class="hub-row-sub">${getSavedIds().length} item(s) saved on this device</div></span></span>${icon('chevronRight', 'sm')}</button>
+        </div>
+      `}
+
+      <div class="hub-list" style="margin-bottom:14px">
+        <div class="hub-row hub-row-wrap" style="cursor:default">
+          <span class="hub-row-left">${icon('sun')}<span><strong>Appearance</strong><div class="hub-row-sub">Follows your phone setting by default</div></span></span>
+          <div class="theme-seg" role="group" aria-label="Theme">
+            <button type="button" class="${theme === 'system' ? 'active' : ''}" data-theme-pick="system">Auto</button>
+            <button type="button" class="${theme === 'light' ? 'active' : ''}" data-theme-pick="light">Light</button>
+            <button type="button" class="${theme === 'dark' ? 'active' : ''}" data-theme-pick="dark">Dark</button>
+          </div>
+        </div>
+        ${state.installPrompt ? `<button type="button" class="hub-row" data-install-app="1"><span class="hub-row-left">${icon('download')}<span><strong>Install DakMitra app</strong><div class="hub-row-sub">Opens full screen from your home screen</div></span></span>${icon('chevronRight', 'sm')}</button>` : ''}
+      </div>
+
+      ${loggedIn ? `
+        <div class="hub-list">
+          <button type="button" class="hub-row" data-switch-account="1"><span class="hub-row-left">${icon('users')}<span><strong>${esc(N.SWITCH_ACCOUNT || 'Switch account')}</strong><div class="hub-row-sub">Pick another Google account without leaving Gmail</div></span></span>${icon('chevronRight', 'sm')}</button>
+          <button type="button" class="hub-row" data-exit-public="1"><span class="hub-row-left">${icon('logout')}<span><strong>${esc(N.EXIT_PUBLIC || 'Exit to website')}</strong><div class="hub-row-sub">Sign out and return to public circulars</div></span></span>${icon('chevronRight', 'sm')}</button>
+        </div>
+      ` : ''}
+    `;
+  }
+
+  /* -------------------- Mobile Bottom Quick-Actions Sheet (+) -------------------- */
+  function openActionSheet() {
+    const A = STR.ACTIONS_SHEET || {};
+    $('actionSheetTitle').textContent = A.TITLE || 'Quick actions';
+    $('actionSheetList').innerHTML = [
+      { id: 'upload', ico: 'upload', title: A.UPLOAD || 'Upload document', sub: A.UPLOAD_SUB || 'File a received letter or circular (PDF, image, Office)' },
+      { id: 'scan', ico: 'camera', title: A.SCAN || 'Scan pages', sub: A.SCAN_SUB || 'Open camera to capture a letter scan' },
+      { id: 'letter', ico: 'edit', title: A.NEW_LETTER || 'New letter', sub: A.NEW_LETTER_SUB || 'Write with AI in official HP format' },
+      { id: 'send', ico: 'send', title: A.SEND_ACTION || 'Send a letter for action', sub: A.SEND_ACTION_SUB || 'Despatch a letter to blocks or offices' }
+    ].map((it) => `
+      <button type="button" class="sheet-item" data-sheet-action="${it.id}">
+        <span class="sheet-item-icon">${icon(it.ico)}</span>
+        <span>
+          <div class="sheet-item-title">${esc(it.title)}</div>
+          <div class="sheet-item-sub">${esc(it.sub)}</div>
+        </span>
+      </button>
+    `).join('');
+    $('actionSheet').hidden = false;
+  }
+  function closeActionSheet() { $('actionSheet').hidden = true; }
+
+  /* -------------------- Router, Back Button History & Scroll Restore -------------------- */
+  function navigateTo(target, opts) {
+    const options = opts || {};
+    if (state.view && state.view !== target) {
+      state.scrollPositions[state.view] = window.scrollY || 0;
+    }
+    const prev = state.view;
+    state.view = target;
+    if (!options.fromPop) {
+      const hState = { view: target };
+      if (options.replace) history.replaceState(hState, '');
+      else if (prev !== target) history.pushState(hState, '');
+    }
+    renderNav();
+    renderView({ restoreScroll: !!options.fromPop });
+  }
+
+  function renderView(opts) {
+    const options = opts || {};
     if (state.view === 'public') renderPublic();
     else if (state.view === 'search') renderSearch();
-    else if (!state.user) { state.view = 'public'; renderPublic(); openAuthModal(); }
+    else if (state.view === 'saved') renderSaved();
+    else if (state.view === 'more') renderMore();
+    else if (!state.user) {
+      const intended = state.view;
+      state.view = 'public';
+      renderPublic();
+      openAuthModal(intended);
+      return;
+    }
     else if (state.view === 'desk') renderDesk();
     else if (state.view === 'inward') renderInward();
     else if (state.view === 'outward') renderOutward();
     else if (state.view === 'verbal') renderVerbal();
     else if (state.view === 'draft') renderDraft();
     else if (state.view === 'admin') renderAdmin();
-    window.scrollTo({ top: 0, behavior: 'instant' });
+
+    const targetY = options.restoreScroll ? (state.scrollPositions[state.view] || 0) : 0;
+    window.scrollTo({ top: targetY, behavior: 'instant' });
   }
   function renderAll() { renderNav(); renderView(); }
 
+  window.addEventListener('popstate', (ev) => {
+    // Close any open sheet/modal/drawer first instead of leaving the app
+    if ($('actionSheet') && !$('actionSheet').hidden) { closeActionSheet(); history.pushState({ view: state.view }, ''); return; }
+    if ($('rcpModal') && !$('rcpModal').hidden) { $('rcpModal').hidden = true; history.pushState({ view: state.view }, ''); return; }
+    if ($('drawerBackdrop') && !$('drawerBackdrop').hidden) { $('drawerBackdrop').hidden = true; history.pushState({ view: state.view }, ''); return; }
+    if ($('authModal') && !$('authModal').hidden) { $('authModal').hidden = true; history.pushState({ view: state.view }, ''); return; }
+    const target = (ev.state && ev.state.view) || (state.user ? 'desk' : 'public');
+    navigateTo(target, { fromPop: true });
+  });
+
   document.addEventListener('click', (e) => {
+    const openSheetBtn = e.target.closest('[data-open-sheet]');
+    if (openSheetBtn) { openActionSheet(); return; }
+
+    const sheetAct = e.target.closest('[data-sheet-action]');
+    if (sheetAct) {
+      const act = sheetAct.dataset.sheetAction;
+      closeActionSheet();
+      if (act === 'upload') navigateTo('inward');
+      else if (act === 'scan') {
+        navigateTo('inward');
+        setTimeout(() => { const f = $('inwFile'); if (f) f.click(); }, 120);
+      } else if (act === 'letter') navigateTo('draft');
+      else if (act === 'send') navigateTo('outward');
+      return;
+    }
+
+    const saveBtn = e.target.closest('[data-toggle-save]');
+    if (saveBtn) {
+      const saved = toggleSavedDoc(saveBtn.dataset.toggleSave);
+      toast(saved ? 'Saved on this device.' : 'Removed from saved.');
+      renderAll();
+      return;
+    }
+
+    const themeBtn = e.target.closest('[data-theme-pick]');
+    if (themeBtn) {
+      applyTheme(themeBtn.dataset.themePick);
+      renderMore();
+      return;
+    }
+
+    if (e.target.closest('[data-switch-account]')) { switchAccount(); return; }
+    if (e.target.closest('[data-exit-public]')) { $('authBtn').click(); return; }
+    if (e.target.closest('[data-install-app]')) {
+      if (state.installPrompt) {
+        state.installPrompt.prompt();
+        state.installPrompt = null;
+        $('installBtn').hidden = true;
+        if (state.view === 'more') renderMore();
+      }
+      return;
+    }
+
     const nav = e.target.closest('[data-nav]');
     if (nav) {
       const target = nav.dataset.nav;
-      if (target === '_signin') { openAuthModal(); return; }
-      state.view = target;
-      renderAll();
+      if (target === '_signin') { openAuthModal('desk'); return; }
+      navigateTo(target);
       return;
     }
     const pub = e.target.closest('[data-open-pub]');
@@ -2870,18 +3192,57 @@
         toast(`Switched office to ${activeOffice().ShortName}`);
       } catch (err) { toast(err.message); }
     });
-    $('brandHome').addEventListener('click', (e) => { e.preventDefault(); state.view = state.user ? 'desk' : 'public'; renderAll(); });
+    $('brandHome').addEventListener('click', (e) => { e.preventDefault(); navigateTo(state.user ? 'desk' : 'public'); });
+    $('closeSheetBtn').addEventListener('click', closeActionSheet);
+    $('actionSheet').addEventListener('click', (e) => { if (e.target === $('actionSheet')) closeActionSheet(); });
+    $('updateReloadBtn').addEventListener('click', () => {
+      if (state.swWaiting) state.swWaiting.postMessage('SKIP_WAITING');
+      else location.reload();
+    });
 
-    let installPrompt = null;
     window.addEventListener('beforeinstallprompt', (ev) => {
-      ev.preventDefault(); installPrompt = ev; $('installBtn').hidden = false;
+      ev.preventDefault();
+      state.installPrompt = ev;
+      $('installBtn').hidden = false;
+      if (state.view === 'more') renderMore();
     });
     $('installBtn').addEventListener('click', () => {
-      if (!installPrompt) return;
-      installPrompt.prompt(); installPrompt = null; $('installBtn').hidden = true;
+      if (!state.installPrompt) return;
+      state.installPrompt.prompt();
+      state.installPrompt = null;
+      $('installBtn').hidden = true;
     });
     if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+      let swReloading = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!swReloading && state.swWaiting) {
+          swReloading = true;
+          location.reload();
+        }
+      });
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('sw.js').then((reg) => {
+          const showUpdate = (worker) => {
+            state.swWaiting = worker;
+            const U = STR.UPDATE || {};
+            $('updateBannerText').textContent = U.AVAILABLE || 'A new version of DakMitra is available.';
+            $('updateReloadBtn').textContent = U.RELOAD || 'Update';
+            $('updateBanner').hidden = false;
+          };
+          if (reg.waiting && navigator.serviceWorker.controller) {
+            showUpdate(reg.waiting);
+          }
+          reg.addEventListener('updatefound', () => {
+            const installing = reg.installing;
+            if (!installing) return;
+            installing.addEventListener('statechange', () => {
+              if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+                showUpdate(installing);
+              }
+            });
+          });
+        }).catch(() => {});
+      });
     }
 
     if (!IS_DEMO) {
@@ -2897,6 +3258,7 @@
       }
     }
 
+    history.replaceState({ view: state.view }, '');
     renderAll();
     const docParam = new URLSearchParams(location.search).get('doc');
     if (docParam) openPublicDrawer(docParam);

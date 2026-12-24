@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE_NAME = 'dakmitra-shell-v16';
+const CACHE_NAME = 'dakmitra-shell-v17';
 const STATIC_ASSETS = [
   './icons/favicon-32.png',
   './icons/logo-192.png',
@@ -13,18 +13,24 @@ const STATIC_ASSETS = [
 const APP_SHELL = [
   './',
   './index.html',
-  './styles.css?v=16',
-  './site-config.js?v=16',
-  './demo-data.js?v=16',
-  './app.js?v=16'
+  './styles.css?v=17',
+  './site-config.js?v=17',
+  './strings.js?v=17',
+  './demo-data.js?v=17',
+  './app.js?v=17'
 ];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
       .then((cache) => cache.addAll(STATIC_ASSETS.concat(APP_SHELL)))
-      .then(() => self.skipWaiting())
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('activate', (event) => {

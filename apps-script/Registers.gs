@@ -94,7 +94,11 @@ function getWorkspaceBootstrap_(ctx) {
       personId: ctx.person.PersonId,
       fullName: ctx.person.FullName,
       email: ctx.email,
-      designation: ctx.person.Designation
+      designation: ctx.person.Designation,
+      appRole: ctx.appRole || normalizeAppRole_(ctx.role),
+      isDiaryClerk: !!ctx.isDiaryClerk,
+      isDespatchClerk: !!ctx.isDespatchClerk,
+      isWebsiteOwner: !!ctx.isWebsiteOwner
     },
     activeOffice: ctx.activeOffice,
     memberships: ctx.memberships,
@@ -804,13 +808,61 @@ function addPersonMembership_(ctx, payload) {
       Role: role,
       TitleAtOffice: normalizeText_(payload.titleAtOffice || role),
       IsPrimary: toBool_(payload.isPrimary) ? 'TRUE' : 'FALSE',
-      CanApproveDraft: toBool_(payload.canApproveDraft) || role === 'Officer' || role === 'Admin' ? 'TRUE' : 'FALSE',
+      CanApproveDraft: toBool_(payload.canApproveDraft) || normalizeAppRole_(role) === 'Publisher' || normalizeAppRole_(role) === 'Administrator' ? 'TRUE' : 'FALSE',
       Active: 'TRUE',
       AddedAt: nowIso_()
     });
     logAudit_(ctx.email, officeId, 'MEMBER_ADD', 'Memberships', mem.MembershipId, email + ' as ' + role);
     return { person: person, membership: mem };
   });
+}
+
+function checkEmailAccess_(ctx, targetEmail) {
+  requireRole_(ctx, ['Administrator']);
+  const email = normalizeEmail_(targetEmail);
+  if (!isValidEmail_(email)) throw new Error('Enter a valid email address.');
+
+  const resolved = getActiveMembershipsForEmail_(email);
+  if (!resolved.person || !resolved.memberships.length) {
+    return {
+      email: email,
+      canSignIn: false,
+      summary: email + ' cannot sign in right now because it is not registered with any active office in Staff.',
+      offices: []
+    };
+  }
+
+  const parts = [];
+  const offices = resolved.memberships.map(function (m) {
+    const appRole = normalizeAppRole_(m.role) || m.role;
+    const isDiary = isDiaryClerkFor_(resolved.person, m);
+    const isDespatch = isDespatchClerkFor_(resolved.person, m);
+    const flags = [];
+    if (isDiary) flags.push('Diary Clerk');
+    if (isDespatch) flags.push('Despatch Clerk');
+    parts.push(m.shortName + ': ' + appRole + (flags.length ? ' (' + flags.join(', ') + ')' : ''));
+    return {
+      officeId: m.officeId,
+      officeName: m.shortName,
+      role: m.role,
+      appRole: appRole,
+      isDiaryClerk: isDiary,
+      isDespatchClerk: isDespatch
+    };
+  });
+
+  const owner = isWebsiteOwner_(email);
+  const roleNames = Array.from(new Set(offices.map(function (o) { return o.appRole; }))).join(', ');
+  let summary = resolved.person.FullName + ' (' + email + ') can sign in with access as ' + roleNames + '. Offices: ' + parts.join('; ') + '.';
+  if (owner) summary += ' Also has Website Owner tools access.';
+
+  return {
+    email: email,
+    canSignIn: true,
+    isWebsiteOwner: owner,
+    summary: summary,
+    offices: offices
+  };
 }
 
 /* -------------------- Public Circulars Feed Projection -------------------- */

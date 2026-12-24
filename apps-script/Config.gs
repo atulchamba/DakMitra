@@ -61,7 +61,9 @@ const APP_CONFIG = {
  */
 const ENUMS = {
   OFFICE_TYPES: ['District', 'DIET', 'BPO', 'BEEO', 'Cluster', 'School'],
-  ROLES: ['Clerk', 'Coordinator', 'Assistant', 'Officer', 'Admin'],
+  ROLES: ['Clerk', 'Coordinator', 'Assistant', 'Officer', 'Admin', 'Uploader', 'Publisher', 'Administrator'],
+  APP_ROLES: ['Uploader', 'Publisher', 'Administrator'],
+  GROUPS: ['Staff', 'DEOs', 'BPOs', 'BEEOs', 'GSSS', 'GHS', 'GMS', 'GPS'],
   MANUAL_FORMATS: [
     'Letter',
     'Office Memorandum',
@@ -83,7 +85,8 @@ const ENUMS = {
   RECIPIENT_STATUSES: ['Sent', 'Received', 'Replied', 'Accepted', 'Returned'],
   VERBAL_STATUSES: ['Open', 'Done', 'Converted'],
   DRAFT_STATUSES: ['Draft', 'Pending Approval', 'Approved', 'Dispatched'],
-  VISIBILITY: ['Internal', 'Public']
+  VISIBILITY: ['Internal', 'Public', 'Private'],
+  PUB_STATES: ['Draft', 'Published']
 };
 
 /**

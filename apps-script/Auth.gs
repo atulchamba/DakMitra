@@ -45,9 +45,9 @@ function getActiveMembershipsForEmail_(email) {
         role: m.Role,
         titleAtOffice: m.TitleAtOffice || person.Designation,
         isPrimary: toBool_(m.IsPrimary),
-        canApproveDraft: toBool_(m.CanApproveDraft) || m.Role === 'Officer' || m.Role === 'Admin',
-        primaryColor: o.PrimaryColor || '#132a2e',
-        accentColor: o.AccentColor || '#b5452e'
+        canApproveDraft: toBool_(m.CanApproveDraft) || normalizeAppRole_(m.Role) === 'Publisher' || normalizeAppRole_(m.Role) === 'Administrator',
+        primaryColor: o.PrimaryColor || '#0e5a4f',
+        accentColor: o.AccentColor || '#e39a1b'
       };
     })
     .sort(function (a, b) { return (b.isPrimary ? 1 : 0) - (a.isPrimary ? 1 : 0); });
@@ -178,8 +178,68 @@ function getSession_(token, touchIdle) {
     officeId: active.officeId,
     email: sess.email,
     role: active.role,
+    appRole: normalizeAppRole_(active.role),
+    isDiaryClerk: isDiaryClerkFor_(resolved.person, active),
+    isDespatchClerk: isDespatchClerkFor_(resolved.person, active),
+    isWebsiteOwner: isWebsiteOwner_(sess.email),
     canApproveDraft: active.canApproveDraft
   };
+}
+
+function normalizeAppRole_(role) {
+  const r = normalizeText_(role).toLowerCase();
+  if (r === 'admin' || r === 'administrator') return 'Administrator';
+  if (r === 'officer' || r === 'publisher') return 'Publisher';
+  if (r === 'uploader' || r === 'clerk' || r === 'coordinator' || r === 'assistant') return 'Uploader';
+  return '';
+}
+
+function isDiaryClerkFor_(person, activeOffice) {
+  const text = [person && person.Designation, activeOffice && activeOffice.titleAtOffice].join(' ').toLowerCase();
+  if (/diary/.test(text)) return true;
+  const email = normalizeEmail_(person && person.Email);
+  if (!email) return false;
+  return readRecords_('Interventions').some(function (i) {
+    return toBool_(i.Active) &&
+      /^diary$/i.test(normalizeText_(i.Name)) &&
+      (normalizeEmail_(i.CoordinatorEmail) === email || normalizeEmail_(i.AssistantEmail) === email);
+  });
+}
+
+function isDespatchClerkFor_(person, activeOffice) {
+  const text = [person && person.Designation, activeOffice && activeOffice.titleAtOffice].join(' ').toLowerCase();
+  if (/d[ei]spatch/.test(text)) return true;
+  const email = normalizeEmail_(person && person.Email);
+  if (!email) return false;
+  return readRecords_('Interventions').some(function (i) {
+    return toBool_(i.Active) &&
+      /^d[ei]spatch$/i.test(normalizeText_(i.Name)) &&
+      (normalizeEmail_(i.CoordinatorEmail) === email || normalizeEmail_(i.AssistantEmail) === email);
+  });
+}
+
+function isWebsiteOwner_(email) {
+  const owner = normalizeEmail_(getProp_('OWNER_EMAIL'));
+  return !!owner && normalizeEmail_(email) === owner;
+}
+
+function assertNotSelfRemoval_(ctx, targetEmail) {
+  if (normalizeEmail_(ctx.email) === normalizeEmail_(targetEmail)) {
+    throw new Error('You cannot remove your own access or change your own email address.');
+  }
+}
+
+function assertNotLastAdmin_(targetEmail, officeId) {
+  const clean = normalizeEmail_(targetEmail);
+  const admins = readRecords_('Memberships').filter(function (m) {
+    return toBool_(m.Active) &&
+      (!officeId || m.OfficeId === officeId) &&
+      normalizeAppRole_(m.Role) === 'Administrator';
+  });
+  const remaining = admins.filter(function (m) { return normalizeEmail_(m.Email) !== clean; });
+  if (!remaining.length) {
+    throw new Error('At least one active Administrator must remain. Promote another person before removing or downgrading this Administrator.');
+  }
 }
 
 function switchActiveOffice_(token, targetOfficeId) {
@@ -210,13 +270,15 @@ function signOut_(token) {
 }
 
 function requireRole_(ctx, allowedRoles) {
-  if (allowedRoles.indexOf(ctx.role) === -1) {
+  const appRole = ctx.appRole || normalizeAppRole_(ctx.role);
+  const allowed = allowedRoles.map(function (r) { return normalizeAppRole_(r) || r; });
+  if (allowedRoles.indexOf(ctx.role) === -1 && allowed.indexOf(appRole) === -1) {
     throw new Error('This action requires role: ' + allowedRoles.join(' or ') + '.');
   }
 }
 
 function isDistrictAdmin_(ctx) {
   return ctx.memberships.some(function (m) {
-    return m.role === 'Admin' && (m.officeType === 'District' || m.officeType === 'DIET');
+    return normalizeAppRole_(m.role) === 'Administrator' && (m.officeType === 'District' || m.officeType === 'DIET');
   });
 }
