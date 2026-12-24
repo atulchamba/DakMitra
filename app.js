@@ -1035,8 +1035,8 @@
               ${statusBadge(v.Status, ov)}
               <div style="margin-top:3px">${esc(v.What)}</div>
             </div>
-            <div style="display:flex;gap:6px">
-              ${v.Status === 'Open' ? `<button type="button" class="btn btn-sage btn-xs" data-verbal-done="${esc(v.DirectionId)}">Mark done</button>` : ''}
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              ${v.Status === 'Open' ? `<button type="button" class="btn btn-secondary btn-xs" data-verbal-draft="${esc(v.DirectionId)}">→ Draft</button><button type="button" class="btn btn-sage btn-xs" data-verbal-done="${esc(v.DirectionId)}">Mark done</button>` : ''}
             </div>
           </div>`;
         }).join('') || '<div class="empty-state">No verbal directions recorded yet.</div>'}
@@ -1275,6 +1275,7 @@
       scopeInward.forEach((r) => {
         if (sq.from && r.ReceivedDate < sq.from) return;
         if (sq.to && r.ReceivedDate > sq.to) return;
+        if (sq.interventionId && r.InterventionId !== sq.interventionId) return;
         const hay = [r.DiaryNo, r.LetterNo, r.SenderOffice, r.Subject, intName(r.InterventionId), r.ExtractedText].join(' ').toLowerCase();
         if (terms.length && !terms.every((t) => hay.includes(t))) return;
         results.push({ type: 'Inward', number: r.DiaryNo, date: r.ReceivedDate, party: r.SenderOffice, subject: r.Subject, int: intName(r.InterventionId), text: r.ExtractedText || r.Remarks });
@@ -1284,6 +1285,7 @@
       scopeOutward.forEach((r) => {
         if (sq.from && r.DispatchDate < sq.from) return;
         if (sq.to && r.DispatchDate > sq.to) return;
+        if (sq.interventionId && r.InterventionId !== sq.interventionId) return;
         const hay = [r.DispatchNo, r.RefNo, r.Format, r.Subject, intName(r.InterventionId), r.BodyText, r.Summary].join(' ').toLowerCase();
         if (terms.length && !terms.every((t) => hay.includes(t))) return;
         results.push({ type: 'Outward', number: r.DispatchNo, date: r.DispatchDate, party: r.Format, subject: r.Subject, int: intName(r.InterventionId), text: r.BodyText || r.Summary });
@@ -1298,6 +1300,7 @@
     const results = (!IS_DEMO && state.user && Array.isArray(state.searchResultsLive))
       ? state.searchResultsLive.map((h) => ({ type: h.type === 'inward' ? 'Inward' : 'Outward', number: h.number, date: h.date, party: h.party, subject: h.subject, int: h.intervention, text: h.snippet }))
       : computeLocalSearchResults();
+    const intOptions = state.user ? officeInts() : (state.data.interventions || []);
 
     $('mainContent').innerHTML = `
       <div class="view-head">
@@ -1313,7 +1316,11 @@
             <span class="search-icon">⌕</span>
             <input id="arcQ" type="search" value="${esc(sq.q)}" placeholder="Search number, subject, sender, or scan text…">
           </div>
-          <select id="arcType" class="filter-select"><option value="">All registers</option><option value="inward"${sq.recordType === 'inward' ? ' selected' : ''}>Inward only</option><option value="outward"${sq.recordType === 'outward' ? ' selected' : ''}>Outward only</option></select>
+          <select id="arcType" class="filter-select" aria-label="Register type"><option value="">All registers</option><option value="inward"${sq.recordType === 'inward' ? ' selected' : ''}>Inward only</option><option value="outward"${sq.recordType === 'outward' ? ' selected' : ''}>Outward only</option></select>
+          <select id="arcInt" class="filter-select" aria-label="Filter by intervention">
+            <option value="">All interventions</option>
+            ${intOptions.map((i) => `<option value="${esc(i.InterventionId)}"${sq.interventionId === i.InterventionId ? ' selected' : ''}>${esc(i.Name)}</option>`).join('')}
+          </select>
           <input id="arcFrom" type="date" class="filter-select" value="${esc(sq.from)}" aria-label="From date">
           <input id="arcTo" type="date" class="filter-select" value="${esc(sq.to)}" aria-label="To date">
         </div>
@@ -1346,6 +1353,7 @@
     };
     $('arcQ').addEventListener('input', (e) => { sq.q = e.target.value; triggerSearch(); });
     $('arcType').addEventListener('change', (e) => { sq.recordType = e.target.value; triggerSearch(); });
+    $('arcInt').addEventListener('change', (e) => { sq.interventionId = e.target.value; triggerSearch(); });
     $('arcFrom').addEventListener('change', (e) => { sq.from = e.target.value; triggerSearch(); });
     $('arcTo').addEventListener('change', (e) => { sq.to = e.target.value; triggerSearch(); });
   }
@@ -1639,6 +1647,24 @@
       }
       return;
     }
+    const vDraft = e.target.closest('[data-verbal-draft]');
+    if (vDraft) {
+      const item = (state.data.verbal || []).find((v) => v.DirectionId === vDraft.dataset.verbalDraft);
+      if (item) {
+        state.draftForm.format = 'Letter';
+        state.draftForm.subject = item.What.slice(0, 120);
+        state.draftForm.addresseeText = item.WhoName || state.draftForm.addresseeText;
+        state.draftForm.interventionId = item.InterventionId || '';
+        state.draftForm.keyPoints = item.What;
+        state.draftForm.draftId = '';
+        state.draftForm.status = '';
+        state.draftForm.bodyText = sampleDraftText('Letter', state.draftForm.subject, state.draftForm.addresseeText);
+        state.view = 'draft';
+        renderAll();
+        toast('Opened AI Draft pre-filled from verbal direction.');
+      }
+      return;
+    }
     const done = e.target.closest('[data-verbal-done]');
     if (done) {
       const id = done.dataset.verbalDone;
@@ -1678,6 +1704,53 @@
     const incBtn = e.target.closest('[data-inc-action]');
     if (incBtn) {
       const [rowId, status] = incBtn.dataset.incAction.split('|');
+      if (status === 'Replied') {
+        const inc = incomingForActiveOffice().find((x) => x.rowId === rowId);
+        $('drawerTitle').textContent = `Send Reply · ${inc ? inc.dispatchNo : ''}`;
+        $('drawerBody').innerHTML = `
+          <p class="small muted" style="margin:0 0 12px">${inc ? esc(inc.subject) : 'Attach your short reply note and optional scanned reply copy (saved in the intervention Drive folder).'}</p>
+          <form id="replyForm" class="form-grid">
+            <div class="field form-full">
+              <label for="replyNote">Reply note / summary *</label>
+              <textarea id="replyNote" required placeholder="Brief summary of action taken or compliance submitted..."></textarea>
+            </div>
+            <div class="field form-full">
+              <label for="replyFile">Optional scanned reply (PDF / JPG / PNG)</label>
+              <input id="replyFile" type="file" accept="image/*,application/pdf" capture="environment">
+            </div>
+            <div class="form-full" style="display:flex;justify-content:flex-end;gap:8px">
+              <button type="button" class="btn btn-secondary btn-sm" id="cancelReplyBtn">Cancel</button>
+              <button type="submit" class="btn btn-sage btn-sm" id="submitReplyBtn">Submit Reply</button>
+            </div>
+          </form>
+        `;
+        $('drawerBackdrop').hidden = false;
+        $('cancelReplyBtn').addEventListener('click', () => { $('drawerBackdrop').hidden = true; });
+        $('replyForm').addEventListener('submit', (ev) => {
+          ev.preventDefault();
+          withBusy($('submitReplyBtn'), async () => {
+            const note = $('replyNote').value.trim();
+            const fileObj = $('replyFile').files && $('replyFile').files[0];
+            try {
+              if (IS_DEMO) {
+                (state.data.outward || []).forEach((o) => {
+                  const r = (o.recipients || []).find((x) => x.RowId === rowId);
+                  if (r) { r.Status = 'Replied'; r.ReplyNote = note; r.RepliedAt = todayIso(); }
+                });
+                persistDemo();
+              } else {
+                const payload = { rowId, status: 'Replied', note };
+                if (fileObj) payload.file = await readFileAsBase64(fileObj);
+                await apiCall('outward.recipientStatus', payload);
+                await refreshWorkspaceLive();
+              }
+              $('drawerBackdrop').hidden = true;
+              renderAll(); toast('Reply submitted with note.');
+            } catch (err) { toast(err.message); }
+          });
+        });
+        return;
+      }
       withBusy(incBtn, async () => {
         try {
           if (IS_DEMO) {
