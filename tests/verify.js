@@ -439,3 +439,141 @@ const ownerCtx = { email: 'owner@test.in' };
 assert.throws(() => admSandbox.ownerStartAfresh_(ownerCtx, { confirmation: 'WRONG' }), /DELETE ALL/);
 assert.throws(() => admSandbox.requireWebsiteOwner_(adminCtx), /Website Owner/);
 console.log('PASS: Phase 5 WhatsApp rules, UDISE leading-zero restore, DEO single-block isolation, CSV import errors, Change Email cascade, and DELETE ALL owner safeguards verified.');
+
+// 15. Phase 6 Acceptance Suite: payload budget, Uploader RBAC tamper check, full lifecycle, duplicate Diary/Despatch, never-reuse deleted DocNo, EN/HI 1/2/3-page PDF layout
+const zlib = require('zlib');
+const bundleFiles = ['index.html', 'styles.css', 'site-config.js', 'strings.js', 'documents.js', 'letters.js', 'app.js'];
+const gzTotal = bundleFiles.reduce((sum, f) => sum + zlib.gzipSync(fs.readFileSync(path.join(ROOT, f))).length, 0);
+assert.ok(gzTotal < 150 * 1024, `Public compressed bundle exceeded 150 KB budget: ${gzTotal} bytes`);
+
+// 1/2/3-page English & Hindi PDF HTML checks (no lone signature, proper margins, Devanagari font, Hindi danda)
+for (const lang of ['en', 'hi']) {
+  for (const pages of [1, 2, 3]) {
+    const paraText = lang === 'hi'
+      ? 'सभी खंड परियोजना अधिकारियों एवं बीईईओ को सूचित किया जाता है कि सूचना निर्धारित तिथि तक प्रस्तुत करें। '
+      : 'All Block Project Officers and BEEOs are requested to submit the compliance report within the stipulated timeline. ';
+    const paras = Array.from({ length: pages * 5 }, (_, i) => `${i + 1}. ${paraText.repeat(3)}`).join('\n\n');
+    const html = dspSandbox.buildSpecLetterHtml_({
+      senderKey: lang === 'hi' ? 'diet' : 'dpo',
+      language: lang,
+      priority: pages === 1 ? 'Most Immediate' : 'Ordinary',
+      letterNo: lang === 'hi' ? 'EDN-CHM-DIET-101' : 'EDN-CHM-SS-202',
+      date: '2026-12-24',
+      addressees: lang === 'hi' ? ['सभी बीईईओ', 'जिला चंबा'] : ['All BEEOs', 'District Chamba'],
+      subject: lang === 'hi' ? 'प्रशिक्षण संबंधी सूचना' : 'Compliance Report Regarding Training',
+      bodyText: paras,
+      officerName: 'Sh. Atul Kumar Mahajan',
+      officerPhone: '01899-222111',
+      enclosures: ['Proforma'],
+      copyItems: [{ name: 'BPO Chamba', forAction: true }]
+    });
+    assert.ok(html.includes('@page{size:A4;margin:0.4in 0.5in 0.5in 0.5in}'), `Missing A4 margins (${lang} ${pages}p)`);
+    assert.ok(html.includes('Noto Sans Devanagari'), `Missing Devanagari font (${lang} ${pages}p)`);
+    assert.ok(html.includes('keep-with-sig'), `Missing anti-orphan signature wrapper (${lang} ${pages}p)`);
+    if (lang === 'hi') assert.ok(html.includes('जिला चंबा।'), 'Expected Hindi danda full stop');
+  }
+}
+
+// Tampered Uploader upload request MUST stay Private + Draft, and deleted DocNo MUST NOT be reused
+const e2eDb = {
+  AppMeta: [{ Key: 'NEXT_DOC_NO', Value: '1' }],
+  People: [
+    { PersonId: 'up1', FullName: 'Uploader U', Email: 'up@test.in', Phone: '9816000011', Active: 'TRUE' },
+    { PersonId: 'pub1', FullName: 'Publisher P', Email: 'pub@test.in', Phone: '9816000012', Active: 'TRUE' },
+    { PersonId: 'adm1', FullName: 'Admin A', Email: 'adm@test.in', Phone: '9816000013', Active: 'TRUE' }
+  ],
+  Interventions: [],
+  Documents: [],
+  Likes: [],
+  CategoryRequests: [],
+  LetterActions: [],
+  LetterHistory: [],
+  DiaryRegister: [],
+  DespatchRegister: [],
+  LetterSources: []
+};
+let e2eSeq = 0;
+const fakeFile = {
+  getId: () => 'fid_' + (++e2eSeq),
+  getName: () => 'test.pdf',
+  setSharing: () => {},
+  getViewers: () => [],
+  removeViewer: () => {},
+  addViewer: () => {},
+  setShareableByEditors: () => {},
+  setDescription: () => {},
+  setTrashed: () => {}
+};
+const e2eSandbox = {
+  console, Date, Math, String, Number, Object, Array, RegExp, JSON,
+  Utilities: {
+    getUuid: () => 'e2e000' + (++e2eSeq),
+    formatDate: (d, _tz, fmt) => (fmt === 'H' ? '11' : d.toISOString().slice(0, 10)),
+    base64Decode: () => [0x25, 0x50, 0x44, 0x46, 0x2D],
+    newBlob: () => ({})
+  },
+  PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => (k === 'PRIVATE_FOLDER_ID' || k === 'PUBLIC_FOLDER_ID' || k === 'ROOT_FOLDER_ID') ? 'fld1' : '' }) },
+  DriveApp: {
+    Access: { PRIVATE: 'PRIVATE', ANYONE_WITH_LINK: 'ANYONE' },
+    Permission: { NONE: 'NONE', VIEW: 'VIEW' },
+    getFolderById: () => ({ createFile: () => fakeFile, getFoldersByName: () => ({ hasNext: () => true, next: () => ({ createFile: () => fakeFile }) }) }),
+    getFileById: () => fakeFile
+  },
+  MailApp: { getRemainingDailyQuota: () => 50, sendEmail: () => {} },
+  LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },
+  HtmlService: { createHtmlOutput: () => ({ getBlob: () => ({ getAs: () => ({ setName: () => ({}) }) }) }) },
+  readRecords_: (t) => e2eDb[t] || [],
+  appendRecord_: (t, r) => { (e2eDb[t] = e2eDb[t] || []).push(r); return r; },
+  updateRecordByKey_: (t, k, v, p) => {
+    const row = (e2eDb[t] || []).find((x) => x[k] === v);
+    if (row) Object.assign(row, p);
+    return row;
+  },
+  logAudit_: () => {},
+  invalidatePublicCache_: () => {}
+};
+vm.createContext(e2eSandbox);
+for (const f of ['Config.gs', 'Core.gs', 'Auth.gs', 'Database.gs', 'AiStudio.gs', 'Documents.gs', 'Letters.gs', 'Despatch.gs']) {
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'apps-script', f), 'utf8'), e2eSandbox);
+}
+e2eSandbox.readRecords_ = (t) => e2eDb[t] || [];
+e2eSandbox.appendRecord_ = (t, r) => { (e2eDb[t] = e2eDb[t] || []).push(r); return r; };
+e2eSandbox.updateRecordByKey_ = (t, k, v, p) => {
+  const row = (e2eDb[t] || []).find((x) => x[k] === v);
+  if (row) Object.assign(row, p);
+  return row;
+};
+e2eSandbox.logAudit_ = () => {};
+e2eSandbox.invalidatePublicCache_ = () => {};
+const upCtx = { email: 'up@test.in', role: 'Uploader', appRole: 'Uploader', officeId: 'off-dpo-chamba', person: e2eDb.People[0] };
+const pubCtx = { email: 'pub@test.in', role: 'Publisher', appRole: 'Publisher', officeId: 'off-dpo-chamba', person: e2eDb.People[1] };
+const admCtx = { email: 'adm@test.in', role: 'Administrator', appRole: 'Administrator', officeId: 'off-dpo-chamba', person: e2eDb.People[2] };
+
+// Tamper test: Uploader tries to upload Public + Published -> forced Private + Draft!
+const upDoc = e2eSandbox.uploadDocument_(upCtx, {
+  subject: 'Tamper Check', category: 'Office Orders', visibility: 'Public', pubState: 'Published',
+  file: { name: 'a.pdf', mimeType: 'application/pdf', base64: 'JVBERi0=' }
+});
+assert.strictEqual(upDoc.document.DocNo, '1');
+assert.strictEqual(upDoc.document.Visibility, 'Private');
+assert.strictEqual(upDoc.document.PubState, 'Draft');
+
+// Full lifecycle: Assign (with Diary 100) -> duplicate Diary blocked -> ATR -> Return -> Second ATR -> Close -> Issue (with Despatch 50) -> duplicate Despatch blocked
+const aRes = e2eSandbox.assignLetterForAction_(pubCtx, { docId: upDoc.document.DocId, subject: 'Lifecycle', coordinatorEmail: 'up@test.in', diaryNo: '100', priority: 'Urgent' });
+assert.throws(() => e2eSandbox.assignLetterForAction_(pubCtx, { subject: 'Dup Diary', coordinatorEmail: 'adm@test.in', diaryNo: '100', priority: 'Ordinary' }), /Duplicate DiaryNo/i);
+e2eSandbox.reportLetterAtr_(upCtx, { actionId: aRes.action.ActionId, atrSummary: 'First try' });
+e2eSandbox.reviewLetterAction_(pubCtx, { actionId: aRes.action.ActionId, decision: 'Return', comment: 'Add date' });
+e2eSandbox.reportLetterAtr_(upCtx, { actionId: aRes.action.ActionId, atrSummary: 'Second try with date' });
+e2eSandbox.reviewLetterAction_(pubCtx, { actionId: aRes.action.ActionId, decision: 'Close', comment: 'OK' });
+const dspId = e2eDb.DespatchRegister[0].DespatchId;
+e2eSandbox.recordDespatchIssue_(pubCtx, { despatchId: dspId, officePrefix: 'EDN-CHM-SS-', despatchNo: '50', mode: 'Email' });
+e2eDb.DespatchRegister.push({ DespatchId: 'dsp2', OfficeId: 'off-dpo-chamba', Year: '2026', Subject: 'Dup Despatch Test', Status: 'Ready to issue' });
+assert.throws(() => e2eSandbox.recordDespatchIssue_(pubCtx, { despatchId: 'dsp2', officePrefix: 'EDN-CHM-SS-', despatchNo: '50', mode: 'Email' }), /Duplicate DespatchNo/i);
+assert.ok(e2eDb.LetterHistory.length >= 6, 'Expected full multi-step history');
+
+// Admin deletes Doc #1 -> next uploaded Doc MUST be #2 (never reuse #1!)
+e2eSandbox.deleteDocument_(admCtx, { docId: upDoc.document.DocId });
+const nextDoc = e2eSandbox.uploadDocument_(pubCtx, { subject: 'After Delete', category: 'Notifications', file: { name: 'b.pdf', mimeType: 'application/pdf', base64: 'JVBERi0=' } });
+assert.strictEqual(nextDoc.document.DocNo, '2');
+
+console.log(`PASS: Phase 6 acceptance suite passed (public bundle ${(gzTotal / 1024).toFixed(1)} KB gzip < 150 KB, EN/HI 1/2/3-page PDF layouts, Uploader tamper guard, full lifecycle, duplicate Diary/Despatch guards, and non-reusable DocNo).`);
