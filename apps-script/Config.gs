@@ -362,8 +362,28 @@ const SCHEMA = {
       'AddresseeId', 'SeniorityOrder', 'OfficeName',
       'ForActionDefault', 'IsBlockGroup', 'Active', 'UpdatedAt'
     ]
+  },
+  Directory: {
+    name: 'Directory',
+    textCols: ['EntryId', 'Group', 'Block', 'UDISE', 'WhatsAppNo'],
+    headers: [
+      'EntryId', 'Group', 'FullName', 'SchoolOrOffice', 'Block',
+      'UDISE', 'WhatsAppNo', 'Email', 'AccessStatus', 'Active',
+      'UpdatedBy', 'UpdatedAt'
+    ]
+  },
+  Blocks: {
+    name: 'Blocks',
+    textCols: ['BlockId'],
+    headers: ['BlockId', 'BlockName', 'SortOrder']
   }
 };
+
+const CHAMBA_BLOCKS = [
+  'Banikhet', 'Bharmour', 'Chamba', 'Chowari', 'Garola',
+  'Gehra', 'Hardaspura', 'Kalhel', 'Kiani', 'Mehla',
+  'Pangi', 'Salooni', 'Sihunta', 'Sundla', 'Tissa'
+];
 
 /**
  * Pilot office seed definitions:

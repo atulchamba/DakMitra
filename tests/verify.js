@@ -54,7 +54,7 @@ vm.runInContext(fs.readFileSync(path.join(ROOT, 'apps-script', 'Config.gs'), 'ut
 vm.runInContext(fs.readFileSync(path.join(ROOT, 'apps-script', 'Core.gs'), 'utf8'), sandbox);
 
 const schemaKeys = Object.keys(vm.runInContext('SCHEMA', sandbox));
-assert.strictEqual(schemaKeys.length, 22, `Expected 22 normalized tabs, got ${schemaKeys.length}`);
+assert.strictEqual(schemaKeys.length, 24, `Expected 24 normalized tabs, got ${schemaKeys.length}`);
 const formats = vm.runInContext('ENUMS.MANUAL_FORMATS', sandbox);
 assert.deepStrictEqual(
   Array.from(formats),
@@ -65,7 +65,7 @@ const seedOffices = Array.from(vm.runInContext('getSeedOffices_()', sandbox));
 assert.strictEqual(seedOffices.length, 32, 'Expected DPO + DIET + 15 BPO + 15 BEEO = 32 pilot offices');
 const uniqueOfficeIds = new Set(seedOffices.map((o) => o.OfficeId));
 assert.strictEqual(uniqueOfficeIds.size, 32, 'Duplicate OfficeId detected');
-console.log('PASS: 22 normalized sheet tabs, 6 HP manual formats, and 32 unique pilot offices verified.');
+console.log('PASS: 24 normalized sheet tabs, 6 HP manual formats, and 32 unique pilot offices verified.');
 
 // 4. Validate Core security & helper utilities
 assert.strictEqual(sandbox.escapeHtml_('<script>"x"</script>'), '&lt;script&gt;&quot;x&quot;&lt;/script&gt;');
@@ -202,10 +202,10 @@ assert.doesNotThrow(() => authSandbox.assertNotLastAdmin_('admin1@test.in', 'off
 
 const htmlSrc = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
 const swSrc = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-assert.ok(htmlSrc.includes('strings.js?v=20') && htmlSrc.includes('documents.js?v=20') && htmlSrc.includes('letters.js?v=20'), 'Expected v=20 scripts in index.html');
+assert.ok(htmlSrc.includes('strings.js?v=21') && htmlSrc.includes('documents.js?v=21') && htmlSrc.includes('letters.js?v=21'), 'Expected v=21 scripts in index.html');
 assert.ok(htmlSrc.includes('#0E5A4F'), 'Expected evergreen #0E5A4F theme-color');
-assert.ok(swSrc.includes('dakmitra-shell-v20') && swSrc.includes('SKIP_WAITING'), 'Expected SW v20 with SKIP_WAITING');
-console.log('PASS: Phase 1 strings, canonical role mapping, clerk/owner detection, safeguards, and SW v20 verified.');
+assert.ok(swSrc.includes('dakmitra-shell-v21') && swSrc.includes('SKIP_WAITING'), 'Expected SW v21 with SKIP_WAITING');
+console.log('PASS: Phase 1 strings, canonical role mapping, clerk/owner detection, safeguards, and SW v21 verified.');
 
 // 11. Phase 2 checks: permanent numbering, magic bytes, IST window, RBAC, public filter/number search
 const docsDb = {
@@ -375,3 +375,67 @@ assert.ok(sampleHtml.includes('Encl.-1:'), 'Expected Encl.-1 count');
 assert.ok(sampleHtml.includes('(i) Memo 12'), 'Expected earlier letters roman numbering');
 assert.ok(sampleHtml.includes('Endst. No. EDN-CHM-DIET-55'), 'Expected Endst. No.');
 console.log('PASS: Phase 4 dual senders, To/Copy-to dedup, for n/a shortening, Hindi stop, auto-tighten spacing, anti-orphan signature, and LetterNo auto-fill verified.');
+
+// 14. Phase 5 checks: WhatsApp 10-digit validation, UDISE leading-zero restore, DEO single-block isolation, import errors, Change Email cascade, DELETE ALL guard
+const admDb = {
+  People: [
+    { PersonId: 'u1', FullName: 'Admin One', Email: 'admin@test.in', Phone: '9816000001', Active: 'TRUE' },
+    { PersonId: 'u2', FullName: 'Staff Two', Email: 'old@test.in', Phone: '9816000002', Active: 'TRUE' }
+  ],
+  Memberships: [{ MembershipId: 'm2', PersonId: 'u2', Email: 'old@test.in', OfficeId: 'off-dpo-chamba', Role: 'Uploader', Active: 'TRUE' }],
+  Interventions: [{ InterventionId: 'i1', CoordinatorEmail: 'old@test.in', AssistantEmail: '' }],
+  Documents: [{ DocId: 'd1', CoordinatorEmail: 'old@test.in' }],
+  LetterActions: [{ ActionId: 'a1', CoordinatorEmail: 'old@test.in', AssignedByEmail: 'admin@test.in' }],
+  Directory: []
+};
+let admSeq = 0;
+const admSandbox = {
+  console, Date, Math, String, Number, Object, Array, RegExp, JSON,
+  Utilities: { getUuid: () => 'admuuid' + (++admSeq), formatDate: (d) => d.toISOString().slice(0, 10) },
+  PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => k === 'OWNER_EMAIL' ? 'owner@test.in' : '' }) },
+  LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },
+  readRecords_: (t) => admDb[t] || [],
+  appendRecord_: (t, r) => { (admDb[t] = admDb[t] || []).push(r); return r; },
+  updateRecordByKey_: (t, k, v, p) => {
+    const row = (admDb[t] || []).find((x) => x[k] === v);
+    if (row) Object.assign(row, p);
+    return row;
+  },
+  logAudit_: () => {}
+};
+vm.createContext(admSandbox);
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'apps-script', 'Config.gs'), 'utf8'), admSandbox);
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'apps-script', 'Core.gs'), 'utf8'), admSandbox);
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'apps-script', 'Auth.gs'), 'utf8'), admSandbox);
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'apps-script', 'Admin.gs'), 'utf8'), admSandbox);
+
+assert.strictEqual(admSandbox.normalizeIndianWhatsApp_('+91 98160-12345'), '9816012345');
+assert.strictEqual(admSandbox.normalizeIndianWhatsApp_('09418012345'), '9418012345');
+assert.throws(() => admSandbox.normalizeIndianWhatsApp_('1234567890'), /starting with 6, 7, 8, or 9/i);
+assert.strictEqual(admSandbox.normalizeUdiseCode_('2010100101', true), '02010100101'); // restored leading 0!
+assert.throws(() => admSandbox.normalizeUdiseCode_('', true), /UDISE code/i);
+
+const deoCtx = { email: 'deo@test.in', role: '', appRole: '', activeOffice: { blockName: 'Chamba' }, officeId: 'off-deo' };
+const impRes = admSandbox.importDirectoryRows_(deoCtx, {
+  rows: [
+    { group: 'GSSS', fullName: 'Good School', block: 'Chamba', udise: '2010100101', whatsAppNo: '9816012345', email: 's1@test.in' },
+    { group: 'GSSS', fullName: 'Wrong Block School', block: 'Pangi', udise: '02010100102', email: 's2@test.in' }
+  ]
+});
+assert.strictEqual(impRes.added, 1);
+assert.strictEqual(impRes.errors.length, 1);
+assert.ok(impRes.errors[0].reason.includes('Chamba'), 'Expected DEO single-block rejection');
+assert.strictEqual(admDb.Directory[0].UDISE, '02010100101');
+
+const adminCtx = { email: 'admin@test.in', role: 'Administrator', appRole: 'Administrator', officeId: 'off-dpo-chamba' };
+admSandbox.changeStaffEmail_(adminCtx, { personId: 'u2', newEmail: 'new@test.in' });
+assert.strictEqual(admDb.People[1].Email, 'new@test.in');
+assert.strictEqual(admDb.Memberships[0].Email, 'new@test.in');
+assert.strictEqual(admDb.Interventions[0].CoordinatorEmail, 'new@test.in');
+assert.strictEqual(admDb.Documents[0].CoordinatorEmail, 'new@test.in');
+assert.strictEqual(admDb.LetterActions[0].CoordinatorEmail, 'new@test.in');
+
+const ownerCtx = { email: 'owner@test.in' };
+assert.throws(() => admSandbox.ownerStartAfresh_(ownerCtx, { confirmation: 'WRONG' }), /DELETE ALL/);
+assert.throws(() => admSandbox.requireWebsiteOwner_(adminCtx), /Website Owner/);
+console.log('PASS: Phase 5 WhatsApp rules, UDISE leading-zero restore, DEO single-block isolation, CSV import errors, Change Email cascade, and DELETE ALL owner safeguards verified.');

@@ -208,6 +208,7 @@ function runNightlyBackup() {
   setProp_('BACKUP_LAST_RUN', nowIso_());
   setProp_('BACKUP_PENDING_DAY', stamp);
   const done = continueNightlyBackup(started);
+  try { pruneOldBackups_(7); } catch (e) { /* non-fatal */ }
   logAudit_('system', '', 'NIGHTLY_BACKUP', 'System', '', 'Snapshot ' + stamp + ' status: ' + JSON.stringify(done));
   return done;
 }
@@ -286,17 +287,21 @@ function installAllTriggers() {
   clearHandlerTriggers_(AUTOMATIONS.REMINDER_FN);
   clearHandlerTriggers_(AUTOMATIONS.INBOX_FN);
   clearHandlerTriggers_(AUTOMATIONS.BACKUP_FN);
+  clearHandlerTriggers_('runPeriodicAccessSync');
+  clearHandlerTriggers_('sendLetterMorningReminders');
 
   ScriptApp.newTrigger(APP_CONFIG.WARMUP.HANDLER).timeBased().everyMinutes(APP_CONFIG.WARMUP.INTERVAL_MINUTES).create();
   ScriptApp.newTrigger(AUTOMATIONS.REMINDER_FN).timeBased().everyDays(1).atHour(AUTOMATIONS.REMINDER_HOUR).create();
+  ScriptApp.newTrigger('sendLetterMorningReminders').timeBased().everyDays(1).atHour(AUTOMATIONS.REMINDER_HOUR).create();
   ScriptApp.newTrigger(AUTOMATIONS.INBOX_FN).timeBased().everyMinutes(AUTOMATIONS.INBOX_INTERVAL_MIN).create();
+  ScriptApp.newTrigger('runPeriodicAccessSync').timeBased().everyMinutes(15).create();
   ScriptApp.newTrigger(AUTOMATIONS.BACKUP_FN).timeBased().everyDays(1).atHour(AUTOMATIONS.BACKUP_HOUR).create();
   warmPublicCache();
   return { installed: true };
 }
 
 function removeAllTriggers() {
-  [APP_CONFIG.WARMUP.HANDLER, AUTOMATIONS.REMINDER_FN, AUTOMATIONS.INBOX_FN, AUTOMATIONS.BACKUP_FN, AUTOMATIONS.BACKUP_CONTINUE_FN]
+  [APP_CONFIG.WARMUP.HANDLER, AUTOMATIONS.REMINDER_FN, 'sendLetterMorningReminders', AUTOMATIONS.INBOX_FN, 'runPeriodicAccessSync', AUTOMATIONS.BACKUP_FN, AUTOMATIONS.BACKUP_CONTINUE_FN]
     .forEach(clearHandlerTriggers_);
   return { removed: true };
 }

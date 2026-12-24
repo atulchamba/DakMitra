@@ -2366,7 +2366,13 @@
       <div class="view-head">
         <div>
           <h1>Offices, Letterheads &amp; Staff</h1>
-          <p>Update office details, upload a logo or full letterhead banner image, manage interventions (Coordinator + Assistant), and register multi-office users.</p>
+          <p>Update office details, upload a logo or full letterhead banner image, manage interventions, Staff, Category requests, DEO Block Directory, and Owner tools.</p>
+        </div>
+        <div class="head-actions">
+          ${canEdit ? `<button type="button" class="btn btn-secondary btn-sm" id="admCheckEmailBtn">Check email</button>` : ''}
+          ${canEdit ? `<button type="button" class="btn btn-secondary btn-sm" id="admCatReqBtn">Category requests</button>` : ''}
+          <button type="button" class="btn btn-secondary btn-sm" id="admDeoDirBtn">DEO Directory</button>
+          ${(state.user && state.user.isWebsiteOwner) ? `<button type="button" class="btn btn-seal btn-sm" id="admOwnerBtn">Owner tools</button>` : ''}
         </div>
       </div>
 
@@ -2608,6 +2614,11 @@
         } catch (err) { toast(err.message); }
       });
     });
+
+    if ($('admCheckEmailBtn')) $('admCheckEmailBtn').addEventListener('click', openCheckEmailDrawer);
+    if ($('admCatReqBtn')) $('admCatReqBtn').addEventListener('click', openCatRequestsDrawer);
+    if ($('admDeoDirBtn')) $('admDeoDirBtn').addEventListener('click', openDeoDirectoryDrawer);
+    if ($('admOwnerBtn')) $('admOwnerBtn').addEventListener('click', openOwnerToolsDrawer);
 
     $('memForm').addEventListener('submit', (e) => {
       e.preventDefault();
@@ -4090,6 +4101,239 @@
           });
         });
       });
+    } catch (err) {
+      $('drawerBody').innerHTML = `<div class="field-warn">${esc(err.message)}</div>`;
+    }
+  }
+
+  /* -------------------- Phase 5: Admin Drawers (Check Email, Category Requests, DEO Directory, Owner Tools) -------------------- */
+  function openCheckEmailDrawer() {
+    $('drawerTitle').textContent = 'Check Email Access';
+    $('drawerBody').innerHTML = `
+      <form id="chkEmForm" class="form-grid">
+        <div class="field form-full"><label for="ceInput">Email address *</label><input id="ceInput" type="email" required placeholder="person@gmail.com"></div>
+        <div class="form-full" style="display:flex;justify-content:flex-end;gap:8px">
+          <button type="submit" class="btn btn-sm" id="ceGoBtn">Check access</button>
+        </div>
+      </form>
+      <div id="ceOut" style="margin-top:14px"></div>
+    `;
+    $('drawerBackdrop').hidden = false;
+    $('chkEmForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      withBusy($('ceGoBtn'), async () => {
+        try {
+          const res = await apiCall('auth.checkEmail', { email: $('ceInput').value.trim() });
+          $('ceOut').innerHTML = `<div class="snippet">${esc(res.summary || '')}</div>`;
+        } catch (err) {
+          $('ceOut').innerHTML = `<div class="field-warn">${esc(err.message)}</div>`;
+        }
+      });
+    });
+  }
+
+  async function openCatRequestsDrawer() {
+    $('drawerTitle').textContent = 'Category Requests Queue';
+    $('drawerBody').innerHTML = '<p class="small muted">Loading requests…</p>';
+    $('drawerBackdrop').hidden = false;
+    try {
+      const res = IS_DEMO ? { requests: [] } : await apiCall('categoryRequests.list', {});
+      const list = res.requests || [];
+      if (!list.length) {
+        $('drawerBody').innerHTML = '<div class="empty-state">No category requests waiting.</div>';
+        return;
+      }
+      $('drawerBody').innerHTML = `<div class="rcp-list">${list.map((r) => `
+        <div class="rcp-row" style="flex-direction:column;align-items:stretch;gap:6px">
+          <div style="display:flex;justify-content:space-between;gap:8px"><strong>${esc(r.RequestedName)}</strong><span class="badge ${r.Status === 'Approved' ? 'b-sage' : (r.Status === 'Declined' ? 'b-danger' : 'b-amber')}">${esc(r.Status)}</span></div>
+          <div class="tiny muted">Requested by ${esc(r.RequestedByEmail)}</div>
+          ${r.Status === 'Pending' ? `
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <input type="text" data-cr-name="${esc(r.RequestId)}" value="${esc(r.RequestedName)}" style="flex:1;padding:6px 8px;border:1px solid var(--line-strong);border-radius:8px;background:var(--surface)">
+              <button type="button" class="btn btn-sage btn-xs" data-cr-act="${esc(r.RequestId)}|Approve">Approve</button>
+              <button type="button" class="btn btn-danger-outline btn-xs" data-cr-act="${esc(r.RequestId)}|Decline">Decline</button>
+            </div>
+          ` : ''}
+        </div>
+      `).join('')}</div>`;
+      $('drawerBody').querySelectorAll('[data-cr-act]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const [id, decision] = btn.dataset.crAct.split('|');
+          const inp = $('drawerBody').querySelector(`[data-cr-name="${CSS.escape(id)}"]`);
+          withBusy(btn, async () => {
+            try {
+              const r = await apiCall('categoryRequests.resolve', { requestId: id, decision, resolvedName: inp ? inp.value.trim() : '' });
+              toast(r.message || 'Resolved.');
+              openCatRequestsDrawer();
+            } catch (err) { toast(err.message); }
+          });
+        });
+      });
+    } catch (err) {
+      $('drawerBody').innerHTML = `<div class="field-warn">${esc(err.message)}</div>`;
+    }
+  }
+
+  function downloadDirectoryTemplateCsv() {
+    const csv = 'Group,Name,SchoolOrOffice,Block,UDISE,WhatsAppNo,Email\nGSSS,Principal Name,GSSS Example,Chamba,02010100101,9816012345,example@gmail.com\n';
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'DakMitra_Directory_Template.csv';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  function parseSimpleCsv(text) {
+    const lines = String(text || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    if (lines.length < 2) return [];
+    const split = (line) => {
+      const out = [];
+      let cur = '';
+      let q = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') q = !q;
+        else if (ch === ',' && !q) { out.push(cur.trim()); cur = ''; }
+        else cur += ch;
+      }
+      out.push(cur.trim());
+      return out;
+    };
+    const headers = split(lines[0]).map((h) => h.toLowerCase().replace(/[^a-z]/g, ''));
+    return lines.slice(1).map((line) => {
+      const cols = split(line);
+      const get = (keys) => {
+        const idx = headers.findIndex((h) => keys.includes(h));
+        return idx >= 0 ? (cols[idx] || '') : '';
+      };
+      return {
+        group: get(['group']),
+        fullName: get(['name', 'fullname']),
+        schoolOrOffice: get(['schooloroffice', 'school', 'office']),
+        block: get(['block']),
+        udise: get(['udise', 'udisecode']),
+        whatsAppNo: get(['whatsappno', 'whatsapp', 'phone', 'mobile']),
+        email: get(['email'])
+      };
+    });
+  }
+
+  async function openDeoDirectoryDrawer() {
+    $('drawerTitle').textContent = 'DEO Block Directory (15 blocks)';
+    $('drawerBody').innerHTML = '<p class="small muted">Loading directory…</p>';
+    $('drawerBackdrop').hidden = false;
+    try {
+      const res = IS_DEMO
+        ? { entries: [], blocks: ['Banikhet', 'Bharmour', 'Chamba', 'Chowari', 'Garola', 'Gehra', 'Hardaspura', 'Kalhel', 'Kiani', 'Mehla', 'Pangi', 'Salooni', 'Sihunta', 'Sundla', 'Tissa'], restrictedBlock: '' }
+        : await apiCall('directory.list', {});
+      const blocks = res.blocks || [];
+      const entries = res.entries || [];
+      $('drawerBody').innerHTML = `
+        ${res.restrictedBlock ? `<div class="offline-note">Block scope locked to <strong>${esc(res.restrictedBlock)}</strong>.</div>` : ''}
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+          <button type="button" class="btn btn-secondary btn-xs" id="dirTplBtn">Download CSV template</button>
+          <label class="btn btn-secondary btn-xs" for="dirCsvFile" style="cursor:pointer">Import CSV (max 1,000 rows)</label>
+          <input id="dirCsvFile" type="file" accept=".csv,text/csv" hidden>
+        </div>
+        <div id="dirImportOut"></div>
+        <form id="dirAddForm" class="form-grid" style="margin-bottom:14px">
+          <div class="field"><label for="drGrp">Group *</label><select id="drGrp">${['BEEOs', 'BPOs', 'GSSS', 'GHS', 'GMS', 'GPS'].map((g) => `<option value="${g}">${g}</option>`).join('')}</select></div>
+          <div class="field"><label for="drBlk">Block *</label><select id="drBlk">${(res.restrictedBlock ? [res.restrictedBlock] : blocks).map((b) => `<option value="${esc(b)}">${esc(b)}</option>`).join('')}</select></div>
+          <div class="field"><label for="drName">Name *</label><input id="drName" required></div>
+          <div class="field"><label for="drSch">School / Office</label><input id="drSch"></div>
+          <div class="field"><label for="drUdise">UDISE (11 digits for schools)</label><input id="drUdise" class="mono"></div>
+          <div class="field"><label for="drWa">WhatsApp number</label><input id="drWa" class="mono" placeholder="10 digits"></div>
+          <div class="field form-full"><label for="drEm">Email *</label><input id="drEm" type="email" required></div>
+          <div class="form-full" style="text-align:right"><button type="submit" class="btn btn-sm" id="drSaveBtn">Save entry</button></div>
+        </form>
+        <div class="tiny muted" style="margin-bottom:6px">${entries.length} directory entry(ies)</div>
+        <div class="rcp-list">${entries.slice(0, 60).map((d) => `
+          <div class="rcp-row">
+            <span><strong>${esc(d.FullName)}</strong> · <span class="badge b-neutral">${esc(d.Group)}</span> ${esc(d.Block)}${d.UDISE ? ` · <span class="mono">${esc(d.UDISE)}</span>` : ''}<div class="tiny muted">${esc(d.Email)} · ${esc(d.AccessStatus || 'Synced')}</div></span>
+            <button type="button" class="btn btn-danger-outline btn-xs" data-dir-del="${esc(d.EntryId)}">Remove</button>
+          </div>
+        `).join('')}</div>
+      `;
+      $('dirTplBtn').addEventListener('click', downloadDirectoryTemplateCsv);
+      $('dirCsvFile').addEventListener('change', async (e) => {
+        const f = e.target.files && e.target.files[0];
+        if (!f) return;
+        const rows = parseSimpleCsv(await f.text());
+        if (!rows.length) { toast('No data rows found in CSV.'); return; }
+        try {
+          const imp = await apiCall('directory.import', { rows });
+          $('dirImportOut').innerHTML = `<div class="snippet" style="margin-bottom:10px">${esc(imp.message || '')}${imp.errors && imp.errors.length ? '<br>' + imp.errors.slice(0, 15).map((x) => `Row ${x.row}: ${esc(x.reason)}`).join('<br>') : ''}</div>`;
+          toast(imp.message || 'Import complete.');
+        } catch (err) { toast(err.message); }
+      });
+      $('dirAddForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        withBusy($('drSaveBtn'), async () => {
+          try {
+            const r = await apiCall('directory.save', {
+              group: $('drGrp').value, block: $('drBlk').value, fullName: $('drName').value.trim(),
+              schoolOrOffice: $('drSch').value.trim(), udise: $('drUdise').value.trim(),
+              whatsAppNo: $('drWa').value.trim(), email: $('drEm').value.trim()
+            });
+            toast(r.message || 'Saved.');
+            openDeoDirectoryDrawer();
+          } catch (err) { toast(err.message); }
+        });
+      });
+      $('drawerBody').querySelectorAll('[data-dir-del]').forEach((btn) => {
+        btn.addEventListener('click', () => withBusy(btn, async () => {
+          try {
+            await apiCall('directory.delete', { entryId: btn.dataset.dirDel });
+            openDeoDirectoryDrawer();
+          } catch (err) { toast(err.message); }
+        }));
+      });
+    } catch (err) {
+      $('drawerBody').innerHTML = `<div class="field-warn">${esc(err.message)}</div>`;
+    }
+  }
+
+  async function openOwnerToolsDrawer() {
+    $('drawerTitle').textContent = 'Owner Tools';
+    $('drawerBody').innerHTML = '<p class="small muted">Loading owner tools…</p>';
+    $('drawerBackdrop').hidden = false;
+    try {
+      const info = await apiCall('owner.links', {});
+      $('drawerBody').innerHTML = `
+        <div class="rcp-list" style="margin-bottom:14px">
+          ${info.databaseUrl ? `<a class="btn btn-secondary btn-sm" href="${esc(info.databaseUrl)}" target="_blank" rel="noopener">Open Database Sheet</a>` : ''}
+          ${info.rootFolderUrl ? `<a class="btn btn-secondary btn-sm" href="${esc(info.rootFolderUrl)}" target="_blank" rel="noopener">Open Root Drive Folder</a>` : ''}
+          ${info.publicFolderUrl ? `<a class="btn btn-secondary btn-sm" href="${esc(info.publicFolderUrl)}" target="_blank" rel="noopener">Public Folder</a>` : ''}
+          ${info.privateFolderUrl ? `<a class="btn btn-secondary btn-sm" href="${esc(info.privateFolderUrl)}" target="_blank" rel="noopener">Private Folder</a>` : ''}
+          ${info.backupsFolderUrl ? `<a class="btn btn-secondary btn-sm" href="${esc(info.backupsFolderUrl)}" target="_blank" rel="noopener">Backups Folder</a>` : ''}
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px">
+          <button type="button" class="btn btn-sm" id="owSyncBtn">Refresh access now</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="owTrigBtn">Install all timers</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="owBackupBtn">Run backup now</button>
+        </div>
+        <div class="field-warn" style="margin-bottom:8px"><strong>Danger zone</strong> — both actions save a backup copy first and require typing <code>DELETE ALL</code>.</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn btn-danger-outline btn-sm" id="owAfreshBtn">Start afresh</button>
+          <button type="button" class="btn btn-danger-outline btn-sm" id="owClearLogsBtn">Clear logs</button>
+        </div>
+      `;
+      $('owSyncBtn').addEventListener('click', () => withBusy($('owSyncBtn'), async () => { const r = await apiCall('owner.refreshAccess', {}); toast(`Synced ${r.synced || 0} directory, revoked ${r.revoked || 0} expired link(s).`); }));
+      $('owTrigBtn').addEventListener('click', () => withBusy($('owTrigBtn'), async () => { await apiCall('owner.installTriggers', {}); toast('Installed all background triggers (5-min feed, 10-min inbox, 15-min access sync, 8 AM reminders, 2 AM backup).'); }));
+      $('owBackupBtn').addEventListener('click', () => withBusy($('owBackupBtn'), async () => { await apiCall('owner.backupNow', {}); toast('Backup completed (keeping last 7 DB copies).'); }));
+      $('owAfreshBtn').addEventListener('click', () => withBusy($('owAfreshBtn'), async () => {
+        const conf = window.prompt('Type DELETE ALL to clear all documents, letters, and registers (a backup copy is saved first):');
+        if (conf !== 'DELETE ALL') return;
+        const r = await apiCall('owner.startAfresh', { confirmation: conf });
+        toast(r.message || 'Reset complete.');
+      }));
+      $('owClearLogsBtn').addEventListener('click', () => withBusy($('owClearLogsBtn'), async () => {
+        const conf = window.prompt('Type DELETE ALL to clear audit logs (a backup copy is saved first):');
+        if (conf !== 'DELETE ALL') return;
+        const r = await apiCall('owner.clearLogs', { confirmation: conf });
+        toast(r.message || 'Logs cleared.');
+      }));
     } catch (err) {
       $('drawerBody').innerHTML = `<div class="field-warn">${esc(err.message)}</div>`;
     }

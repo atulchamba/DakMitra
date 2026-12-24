@@ -103,7 +103,22 @@ function doPost(e) {
       'despatch.issue': function () { return recordDespatchIssue_(ctx, payload); },
       'despatch.uploadSigned': function () { return uploadFinalSignedLetter_(ctx, payload); },
       'addressees.list': function () { return listAddressees_(); },
-      'addressees.save': function () { return saveAddressee_(ctx, payload); }
+      'addressees.save': function () { return saveAddressee_(ctx, payload); },
+      'staff.update': function () { return updateStaffMember_(ctx, payload); },
+      'staff.changeEmail': function () { return changeStaffEmail_(ctx, payload); },
+      'staff.remove': function () { return removeStaffMember_(ctx, payload); },
+      'categoryRequests.list': function () { return listCategoryRequests_(ctx); },
+      'categoryRequests.resolve': function () { return resolveCategoryRequest_(ctx, payload); },
+      'directory.list': function () { return listDirectory_(ctx); },
+      'directory.save': function () { return saveDirectoryEntry_(ctx, payload); },
+      'directory.delete': function () { return deleteDirectoryEntry_(ctx, payload); },
+      'directory.import': function () { return importDirectoryRows_(ctx, payload); },
+      'owner.links': function () { return getOwnerLinks_(ctx); },
+      'owner.refreshAccess': function () { requireWebsiteOwner_(ctx); return runPeriodicAccessSync(); },
+      'owner.installTriggers': function () { requireWebsiteOwner_(ctx); return installAllTriggers(); },
+      'owner.backupNow': function () { requireWebsiteOwner_(ctx); return runNightlyBackup(); },
+      'owner.startAfresh': function () { return ownerStartAfresh_(ctx, payload); },
+      'owner.clearLogs': function () { return ownerClearLogs_(ctx, payload); }
     };
 
     if (!Object.prototype.hasOwnProperty.call(routes, action)) {
