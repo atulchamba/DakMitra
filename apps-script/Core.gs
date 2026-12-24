@@ -76,6 +76,23 @@ function safeDriveUrl_(url) {
   return /^https:\/\/(?:drive|docs)\.google\.com\//i.test(s) ? s : '';
 }
 
+function safeAssetUrl_(url) {
+  const s = normalizeText_(url);
+  if (!s) return '';
+  if (/^icons\/[a-zA-Z0-9._-]+\.(?:png|jpe?g|webp)$/i.test(s)) return s;
+  return safeHttpsUrl_(s);
+}
+
+function extractDriveFileId_(url) {
+  const s = normalizeText_(url);
+  if (!s) return '';
+  const m1 = s.match(/\/file\/d\/([a-zA-Z0-9_-]{10,})/);
+  if (m1) return m1[1];
+  const m2 = s.match(/[?&]id=([a-zA-Z0-9_-]{10,})/);
+  if (m2 && /drive\.google\.com|docs\.google\.com/i.test(s)) return m2[1];
+  return '';
+}
+
 function safeHexColor_(value, fallback) {
   const s = normalizeText_(value);
   return /^#[0-9a-f]{6}$/i.test(s) ? s.toLowerCase() : (fallback || '#132a2e');

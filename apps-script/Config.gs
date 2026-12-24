@@ -99,7 +99,7 @@ const SCHEMA = {
       'OfficeId', 'OfficeName', 'ShortName', 'OfficeType', 'BlockName',
       'ParentOfficeId', 'Code', 'PrimaryColor', 'AccentColor',
       'LetterheadTitle', 'LetterheadSubtitle', 'Address', 'Phone',
-      'Email', 'LogoUrl', 'DriveFolderId', 'Active', 'UpdatedAt'
+      'Email', 'LogoUrl', 'DriveFolderId', 'Active', 'UpdatedAt', 'LetterheadUrl'
     ]
   },
   People: {

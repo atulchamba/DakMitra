@@ -560,6 +560,24 @@ function approveDraft_(ctx, payload) {
   });
 }
 
+function resolvePdfImageSrc_(url) {
+  const s = normalizeText_(url);
+  if (!s) return '';
+  const driveId = extractDriveFileId_(s);
+  if (driveId) {
+    try {
+      const file = DriveApp.getFileById(driveId);
+      if (file && file.getSize() <= 5 * 1024 * 1024) {
+        const mime = normalizeText_(file.getMimeType()).toLowerCase();
+        if (['image/png', 'image/jpeg', 'image/webp'].indexOf(mime) !== -1) {
+          return 'data:' + mime + ';base64,' + Utilities.base64Encode(file.getBlob().getBytes());
+        }
+      }
+    } catch (e) { /* fall through to https URL */ }
+  }
+  return safeHttpsUrl_(s);
+}
+
 /**
  * Generates an A4 PDF on the issuing office's coloured letterhead matching the
  * official Samagra Shiksha / HP Education Department letter format.
@@ -569,7 +587,8 @@ function generateLetterheadPdf_(ctx, data) {
   if (!office) throw new Error('Office not found for letterhead.');
   const primary = safeHexColor_(office.PrimaryColor, '#0b4fa3');
   const accent = safeHexColor_(office.AccentColor, '#f29d12');
-  const logoUrl = safeHttpsUrl_(office.LogoUrl);
+  const letterheadSrc = resolvePdfImageSrc_(office.LetterheadUrl);
+  const logoSrc = resolvePdfImageSrc_(office.LogoUrl);
   const format = data.format || 'Letter';
   const isLetterLike = format === 'Letter' || format === 'D.O. Letter';
   const showSigName = data.signatoryName && data.signatoryName !== 'System Administrator';
@@ -577,10 +596,25 @@ function generateLetterheadPdf_(ctx, data) {
     ? data.refNo
     : ((office.Code || 'OFF') + '-__________');
 
+  const bannerHtml = letterheadSrc
+    ? '<div class="lh-banner-wrap"><img class="lh-banner-img" src="' + escapeHtml_(letterheadSrc) + '" alt="Letterhead"></div>'
+    : '<table class="lh-table"><tr>' +
+        (logoSrc ? '<td class="lh-logo-cell"><img class="lh-logo" src="' + escapeHtml_(logoSrc) + '" alt="Logo"></td>' : '') +
+        '<td class="lh-text-cell">' +
+          '<p class="lh-title">' + escapeHtml_(office.LetterheadTitle || office.OfficeName) + '</p>' +
+          (office.LetterheadSubtitle ? '<p class="lh-sub">' + escapeHtml_(office.LetterheadSubtitle) + '</p>' : '') +
+          (office.Address ? '<p class="lh-addr">' + escapeHtml_(office.Address) + '</p>' : '') +
+          ((office.Email || office.Phone) ? '<p class="lh-addr">' +
+            escapeHtml_([office.Email, office.Phone].filter(Boolean).join('  |  ')) + '</p>' : '') +
+        '</td>' +
+      '</tr></table>';
+
   const html =
     '<!DOCTYPE html><html><head><meta charset="utf-8"><style>' +
     '@page{size:A4;margin:14mm 16mm}' +
     'body{font-family:"Times New Roman",Times,Georgia,"Noto Sans Devanagari",serif;color:#111;margin:0;padding:0;font-size:11.5pt;line-height:1.48}' +
+    '.lh-banner-wrap{width:100%;margin:0}' +
+    '.lh-banner-img{display:block;width:100%;max-height:38mm;object-fit:contain}' +
     '.lh-table{width:100%;border-collapse:collapse;background:#eef4fc}' +
     '.lh-logo-cell{width:76px;padding:10px 12px;vertical-align:middle;text-align:center}' +
     '.lh-logo{max-height:60px;max-width:60px}' +
@@ -607,16 +641,7 @@ function generateLetterheadPdf_(ctx, data) {
     '.sig-close{margin:0 0 42px}' +
     '.copy{font-size:10pt;border-top:1px dashed #ccc;padding-top:10px;margin-top:20px;white-space:pre-wrap}' +
     '</style></head><body>' +
-    '<table class="lh-table"><tr>' +
-      (logoUrl ? '<td class="lh-logo-cell"><img class="lh-logo" src="' + escapeHtml_(logoUrl) + '" alt="Logo"></td>' : '') +
-      '<td class="lh-text-cell">' +
-        '<p class="lh-title">' + escapeHtml_(office.LetterheadTitle || office.OfficeName) + '</p>' +
-        (office.LetterheadSubtitle ? '<p class="lh-sub">' + escapeHtml_(office.LetterheadSubtitle) + '</p>' : '') +
-        (office.Address ? '<p class="lh-addr">' + escapeHtml_(office.Address) + '</p>' : '') +
-        ((office.Email || office.Phone) ? '<p class="lh-addr">' +
-          escapeHtml_([office.Email, office.Phone].filter(Boolean).join('  |  ')) + '</p>' : '') +
-      '</td>' +
-    '</tr></table>' +
+    bannerHtml +
     '<table class="lh-bar"><tr><td class="lh-bar-p"></td><td class="lh-bar-a"></td></tr></table>' +
     '<table class="meta"><tr><td>No. ' + escapeHtml_(refNoText) + '</td><td style="text-align:right">Date: ' + escapeHtml_(formatDateNumeric_(data.date)) + '</td></tr></table>' +
     (format !== 'Letter' ? '<p class="fmt">' + escapeHtml_(format) + '</p>' : '') +

@@ -638,24 +638,104 @@ function buildSnippet_(text, terms) {
 
 function saveOfficeLetterhead_(ctx, payload) {
   return withLock_(function () {
-    const targetId = payload.officeId || ctx.officeId;
+    const targetId = normalizeText_(payload.officeId || ctx.officeId);
     if (targetId !== ctx.officeId && !isDistrictAdmin_(ctx)) {
-      throw new Error('Only district administrators can edit another office letterhead.');
+      throw new Error('Only district administrators can edit another office.');
     }
     requireRole_(ctx, ['Admin', 'Officer']);
-    const updated = updateRecordByKey_('Offices', 'OfficeId', targetId, {
-      PrimaryColor: safeHexColor_(payload.primaryColor, '#132a2e'),
-      AccentColor: safeHexColor_(payload.accentColor, '#b5452e'),
-      LetterheadTitle: normalizeText_(payload.letterheadTitle),
-      LetterheadSubtitle: normalizeText_(payload.letterheadSubtitle),
-      Address: normalizeText_(payload.address),
-      Phone: normalizeText_(payload.phone),
-      Email: normalizeEmail_(payload.email),
-      LogoUrl: safeHttpsUrl_(payload.logoUrl),
+    const existing = readRecords_('Offices').find(function (o) { return o.OfficeId === targetId; });
+    if (!existing) throw new Error('Office not found.');
+
+    const patch = {
+      PrimaryColor: safeHexColor_(payload.primaryColor, existing.PrimaryColor || '#132a2e'),
+      AccentColor: safeHexColor_(payload.accentColor, existing.AccentColor || '#b5452e'),
+      LetterheadTitle: payload.letterheadTitle !== undefined ? normalizeText_(payload.letterheadTitle) : existing.LetterheadTitle,
+      LetterheadSubtitle: payload.letterheadSubtitle !== undefined ? normalizeText_(payload.letterheadSubtitle) : existing.LetterheadSubtitle,
+      Address: payload.address !== undefined ? normalizeText_(payload.address) : existing.Address,
+      Phone: payload.phone !== undefined ? normalizeText_(payload.phone) : existing.Phone,
+      Email: payload.email !== undefined ? (payload.email ? normalizeEmail_(payload.email) : '') : existing.Email,
+      LogoUrl: payload.logoUrl !== undefined ? safeAssetUrl_(payload.logoUrl) : existing.LogoUrl,
+      LetterheadUrl: payload.letterheadUrl !== undefined ? safeAssetUrl_(payload.letterheadUrl) : (existing.LetterheadUrl || ''),
       UpdatedAt: nowIso_()
-    });
-    logAudit_(ctx.email, targetId, 'OFFICE_LETTERHEAD_UPDATE', 'Offices', targetId, 'Updated letterhead styling');
+    };
+
+    if (payload.officeName !== undefined) {
+      const nextName = normalizeText_(payload.officeName);
+      if (!nextName) throw new Error('Office name cannot be empty.');
+      patch.OfficeName = nextName;
+    }
+    if (payload.shortName !== undefined) {
+      const nextShort = normalizeText_(payload.shortName);
+      if (!nextShort) throw new Error('Short name cannot be empty.');
+      patch.ShortName = nextShort;
+    }
+    if (payload.code !== undefined) {
+      patch.Code = normalizeRegNo_(payload.code) || existing.Code;
+    }
+    if (payload.blockName !== undefined) {
+      patch.BlockName = normalizeText_(payload.blockName) || existing.BlockName;
+    }
+
+    const updated = updateRecordByKey_('Offices', 'OfficeId', targetId, patch);
+    if (patch.OfficeName || patch.ShortName) invalidatePublicCache_();
+    logAudit_(ctx.email, targetId, 'OFFICE_DETAILS_UPDATE', 'Offices', targetId, 'Updated office details / letterhead');
     return updated;
+  });
+}
+
+function uploadOfficeAsset_(ctx, payload) {
+  return withLock_(function () {
+    const targetId = normalizeText_(payload.officeId || ctx.officeId);
+    if (targetId !== ctx.officeId && !isDistrictAdmin_(ctx)) {
+      throw new Error('Only district administrators can upload branding for another office.');
+    }
+    requireRole_(ctx, ['Admin', 'Officer']);
+    const office = readRecords_('Offices').find(function (o) { return o.OfficeId === targetId; });
+    if (!office) throw new Error('Office not found.');
+
+    const assetType = payload.assetType === 'letterhead' ? 'letterhead' : 'logo';
+    const mime = normalizeText_(payload.mimeType || 'image/png').toLowerCase();
+    if (['image/png', 'image/jpeg', 'image/webp'].indexOf(mime) === -1) {
+      throw new Error('Upload a PNG, JPG, or WebP image for the ' + assetType + '.');
+    }
+    if (!payload.base64) throw new Error('Select an image file first.');
+    const cleanB64 = String(payload.base64).replace(/^data:[^;]+;base64,/, '').trim();
+    const bytes = Utilities.base64Decode(cleanB64);
+    if (bytes.length > 5 * 1024 * 1024) {
+      throw new Error('Image exceeds the 5 MB limit.');
+    }
+
+    const ext = mime === 'image/png' ? '.png' : (mime === 'image/webp' ? '.webp' : '.jpg');
+    const safeSlug = String(office.Code || targetId).replace(/[^A-Za-z0-9_-]+/g, '_');
+    const fileName = safeSlug + '_' + assetType + '_' + Date.now() + ext;
+
+    let folderId = office.DriveFolderId;
+    let folder = null;
+    if (folderId) {
+      try { folder = DriveApp.getFolderById(folderId); } catch (e) { folder = null; }
+    }
+    if (!folder) {
+      const rootFolder = DriveApp.getFolderById(getProp_('ROOT_FOLDER_ID'));
+      const officesRoot = getOrCreateFolder_(rootFolder, 'Offices');
+      folder = getOrCreateFolder_(officesRoot, office.ShortName || office.OfficeName || targetId);
+      updateRecordByKey_('Offices', 'OfficeId', targetId, { DriveFolderId: folder.getId(), UpdatedAt: nowIso_() });
+    }
+
+    const blob = Utilities.newBlob(bytes, mime, fileName);
+    const file = folder.createFile(blob);
+    try {
+      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    } catch (e) { /* Workspace policy may restrict link sharing; PDF export still reads via DriveApp */ }
+
+    const width = assetType === 'letterhead' ? 1600 : 400;
+    const url = 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(file.getId()) + '&sz=w' + width;
+    const patch = { UpdatedAt: nowIso_() };
+    if (assetType === 'letterhead') patch.LetterheadUrl = url;
+    else patch.LogoUrl = url;
+
+    const updated = updateRecordByKey_('Offices', 'OfficeId', targetId, patch);
+    logAudit_(ctx.email, targetId, 'OFFICE_ASSET_UPLOAD', 'Offices', targetId, 'Uploaded ' + assetType + ': ' + fileName);
+    return { assetType: assetType, fileId: file.getId(), url: url, office: updated };
   });
 }
 

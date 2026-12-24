@@ -78,6 +78,7 @@ function doPost(e) {
       'ai.draft': function () { return generateAiDraft_(ctx, payload); },
       'draft.approve': function () { return approveDraft_(ctx, payload); },
       'office.saveLetterhead': function () { return saveOfficeLetterhead_(ctx, payload); },
+      'office.uploadAsset': function () { return uploadOfficeAsset_(ctx, payload); },
       'intervention.save': function () { return saveIntervention_(ctx, payload); },
       'people.addMembership': function () { return addPersonMembership_(ctx, payload); },
       'recipients.save': function () { return saveRecipientsApi_(ctx, payload); }

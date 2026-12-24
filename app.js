@@ -49,6 +49,7 @@
       status: ''
     },
     searchQuery: { q: '', from: '', to: '', recordType: '', interventionId: '' },
+    adminEditOfficeId: '',
     googleClientId: String(CFG.GOOGLE_CLIENT_ID || '').trim(),
     gisPromise: null,
     gisRenderedFor: ''
@@ -83,6 +84,13 @@
     const s = String(u || '').trim();
     if (s === '#demo-preview') return s;
     return /^https:\/\/[^\s"'<>]+$/i.test(s) ? s : '';
+  }
+  function safeAssetUrl(u) {
+    const s = String(u || '').trim();
+    if (!s) return '';
+    if (/^icons\/[a-zA-Z0-9._-]+\.(?:png|jpe?g|webp)$/i.test(s)) return s;
+    if (/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(s)) return s;
+    return safeUrl(s);
   }
   function normNo(s) { return String(s || '').trim().toUpperCase().replace(/\s+/g, ' '); }
   function toast(msg) {
@@ -1631,15 +1639,16 @@
 
         <section>
           <div class="letterhead-paper" style="--lh-primary:${esc(off.PrimaryColor)};--lh-accent:${esc(off.AccentColor)}">
+            ${safeAssetUrl(off.LetterheadUrl) ? `<img class="lh-banner-img" src="${esc(safeAssetUrl(off.LetterheadUrl))}" alt="${esc(off.ShortName)} letterhead">` : `
             <div class="lh-header">
-              ${off.LogoUrl ? `<img class="lh-logo" src="${esc(off.LogoUrl)}" alt="${esc(off.ShortName)} logo">` : ''}
+              ${safeAssetUrl(off.LogoUrl) ? `<img class="lh-logo" src="${esc(safeAssetUrl(off.LogoUrl))}" alt="${esc(off.ShortName)} logo">` : ''}
               <div class="lh-head-text">
                 <p class="lh-title">${esc(off.LetterheadTitle)}</p>
                 ${off.LetterheadSubtitle ? `<p class="lh-sub">${esc(off.LetterheadSubtitle)}</p>` : ''}
                 ${off.Address ? `<p class="lh-sub" style="font-weight:500">${esc(off.Address)}</p>` : ''}
                 ${(off.Email || off.Phone) ? `<p class="lh-contact">${off.Email ? `<span class="lh-contact-item">✉ ${esc(off.Email)}</span>` : ''}${off.Phone ? `<span class="lh-contact-item">☎ ${esc(off.Phone)}</span>` : ''}</p>` : ''}
               </div>
-            </div>
+            </div>`}
             <div class="lh-accent-bar"></div>
             <div class="lh-meta">
               <span>No. ${esc(off.Code)}-__________</span>
@@ -2057,29 +2066,88 @@
   }
 
   /* -------------------- View 8: Offices, Letterheads, Interventions & Staff -------------------- */
+  function canEditOfficeDetails() {
+    const activeMem = (state.memberships || []).find((m) => m.officeId === state.activeOfficeId);
+    const role = activeMem ? activeMem.role : '';
+    return IS_DEMO || role === 'Admin' || role === 'Officer';
+  }
+
+  function isDistrictAdminUi() {
+    return IS_DEMO || (state.memberships || []).some((m) => {
+      const off = officeById(m.officeId);
+      const oType = m.officeType || (off && off.OfficeType) || '';
+      return m.role === 'Admin' && (oType === 'District' || oType === 'DIET');
+    });
+  }
+
   function renderAdmin() {
     const off = activeOffice();
     const ints = officeInts();
+    const canEdit = canEditOfficeDetails();
+    const isDistAdmin = isDistrictAdminUi();
+    const allOffices = state.data.offices || [];
+    const editId = isDistAdmin
+      ? ((allOffices.some((o) => o.OfficeId === state.adminEditOfficeId) ? state.adminEditOfficeId : off.OfficeId))
+      : off.OfficeId;
+    const editOff = officeById(editId) || off;
+    const logoPreview = safeAssetUrl(editOff.LogoUrl);
+    const lhPreview = safeAssetUrl(editOff.LetterheadUrl);
 
     $('mainContent').innerHTML = `
       <div class="view-head">
         <div>
           <h1>Offices, Letterheads &amp; Staff</h1>
-          <p>Customize ${esc(off.ShortName)}'s coloured letterhead, manage interventions (Coordinator + Assistant), and register multi-office users.</p>
+          <p>Update office details, upload a logo or full letterhead banner image, manage interventions (Coordinator + Assistant), and register multi-office users.</p>
         </div>
       </div>
 
       <div class="two-col">
         <section class="panel">
-          <div class="panel-head"><h2>Coloured Letterhead · ${esc(off.ShortName)}</h2></div>
+          <div class="panel-head">
+            <h2>Office Details &amp; Letterhead · ${esc(editOff.ShortName)}</h2>
+            ${isDistAdmin ? `<select id="adminOfficePick" class="filter-select" aria-label="Choose office to edit">${allOffices.map((o) => `<option value="${esc(o.OfficeId)}"${o.OfficeId === editOff.OfficeId ? ' selected' : ''}>${esc(o.ShortName)}</option>`).join('')}</select>` : ''}
+          </div>
+          ${!canEdit ? '<p class="tiny muted" style="margin:0 0 10px">Read-only view — only an Officer or Admin can modify office details, logo, or letterhead.</p>' : ''}
           <form id="lhForm" class="form-grid">
-            <div class="field"><label for="lhPri">Primary colour</label><input id="lhPri" type="color" value="${esc(off.PrimaryColor)}"></div>
-            <div class="field"><label for="lhAcc">Accent colour</label><input id="lhAcc" type="color" value="${esc(off.AccentColor)}"></div>
-            <div class="field form-full"><label for="lhTitle">Office title line</label><input id="lhTitle" value="${esc(off.LetterheadTitle)}"></div>
-            <div class="field form-full"><label for="lhSub">Subtitle</label><input id="lhSub" value="${esc(off.LetterheadSubtitle)}"></div>
-            <div class="field form-full"><label for="lhAddr">Address</label><input id="lhAddr" value="${esc(off.Address)}"></div>
-            <div class="field form-full"><label for="lhLogo">Optional logo URL</label><input id="lhLogo" value="${esc(off.LogoUrl || '')}" placeholder="icons/logo-192.png or https://..."></div>
-            <div class="form-full" style="text-align:right"><button type="submit" class="btn btn-seal btn-sm" id="lhSaveBtn">Save letterhead</button></div>
+            <div class="field form-full"><label for="lhOffName">Office full name *</label><input id="lhOffName" required value="${esc(editOff.OfficeName || '')}"${canEdit ? '' : ' disabled'}></div>
+            <div class="field"><label for="lhShort">Short name *</label><input id="lhShort" required value="${esc(editOff.ShortName || '')}"${canEdit ? '' : ' disabled'}></div>
+            <div class="field"><label for="lhCode">Office code (No. prefix)</label><input id="lhCode" class="mono" value="${esc(editOff.Code || '')}"${canEdit ? '' : ' disabled'}></div>
+            <div class="field"><label for="lhBlock">Block name</label><input id="lhBlock" value="${esc(editOff.BlockName || '')}"${canEdit ? '' : ' disabled'}></div>
+            <div class="field"><label for="lhPhone">Phone</label><input id="lhPhone" value="${esc(editOff.Phone || '')}" placeholder="e.g. 01899-222XXX"${canEdit ? '' : ' disabled'}></div>
+            <div class="field form-full"><label for="lhEmail">Office email</label><input id="lhEmail" type="email" value="${esc(editOff.Email || '')}" placeholder="e.g. ssachambahp@gmail.com"${canEdit ? '' : ' disabled'}></div>
+            <div class="field"><label for="lhPri">Primary colour</label><input id="lhPri" type="color" value="${esc(editOff.PrimaryColor || '#132a2e')}"${canEdit ? '' : ' disabled'}></div>
+            <div class="field"><label for="lhAcc">Accent colour</label><input id="lhAcc" type="color" value="${esc(editOff.AccentColor || '#b5452e')}"${canEdit ? '' : ' disabled'}></div>
+            <div class="field form-full"><label for="lhTitle">Letterhead title line</label><input id="lhTitle" value="${esc(editOff.LetterheadTitle || '')}"${canEdit ? '' : ' disabled'}></div>
+            <div class="field form-full"><label for="lhSub">Letterhead subtitle</label><input id="lhSub" value="${esc(editOff.LetterheadSubtitle || '')}"${canEdit ? '' : ' disabled'}></div>
+            <div class="field form-full"><label for="lhAddr">Address</label><input id="lhAddr" value="${esc(editOff.Address || '')}"${canEdit ? '' : ' disabled'}></div>
+
+            <div class="field form-full">
+              <label for="lhLogo">Office Logo (optional)</label>
+              <div class="asset-upload-box">
+                <div class="asset-upload-row">
+                  ${logoPreview ? `<img class="asset-preview-logo" src="${esc(logoPreview)}" alt="Logo preview">` : '<span class="tiny muted">No logo set</span>'}
+                  ${canEdit ? `<label class="btn btn-secondary btn-sm ref-file-label" for="lhLogoFile">Upload logo</label><input id="lhLogoFile" type="file" accept="image/png,image/jpeg,image/webp" hidden>` : ''}
+                  ${(canEdit && editOff.LogoUrl) ? '<button type="button" class="btn btn-ghost btn-sm" id="lhClearLogoBtn">Remove</button>' : ''}
+                  <span class="tiny muted">PNG, JPG, or WebP (max 5 MB)</span>
+                </div>
+                <input id="lhLogo" value="${esc(editOff.LogoUrl || '')}" placeholder="icons/logo-192.png or https://..."${canEdit ? '' : ' disabled'}>
+              </div>
+            </div>
+
+            <div class="field form-full">
+              <label for="lhBannerUrl">Full Letterhead Banner Image (optional — replaces text header when set)</label>
+              <div class="asset-upload-box">
+                ${lhPreview ? `<img class="asset-preview-banner" src="${esc(lhPreview)}" alt="Letterhead banner preview">` : '<span class="tiny muted">No custom letterhead banner uploaded — using coloured text header with logo.</span>'}
+                <div class="asset-upload-row">
+                  ${canEdit ? `<label class="btn btn-secondary btn-sm ref-file-label" for="lhBannerFile">Upload letterhead</label><input id="lhBannerFile" type="file" accept="image/png,image/jpeg,image/webp" hidden>` : ''}
+                  ${(canEdit && editOff.LetterheadUrl) ? '<button type="button" class="btn btn-ghost btn-sm" id="lhClearBannerBtn">Remove</button>' : ''}
+                  <span class="tiny muted">Wide PNG, JPG, or WebP header image (max 5 MB)</span>
+                </div>
+                <input id="lhBannerUrl" value="${esc(editOff.LetterheadUrl || '')}" placeholder="Uploaded automatically or paste https://..."${canEdit ? '' : ' disabled'}>
+              </div>
+            </div>
+
+            ${canEdit ? '<div class="form-full" style="text-align:right"><button type="submit" class="btn btn-seal btn-sm" id="lhSaveBtn">Save office details</button></div>' : ''}
           </form>
         </section>
 
@@ -2109,47 +2177,141 @@
           <div class="field"><label for="memName">Full name *</label><input id="memName" required placeholder="e.g. Rajesh Kumar"></div>
           <div class="field"><label for="memEmail">Registered Google email *</label><input id="memEmail" type="email" required placeholder="rajesh@gmail.com"></div>
           <div class="field"><label for="memRole">Role</label><select id="memRole">${ROLES.map((r) => `<option value="${r}">${r}</option>`).join('')}</select></div>
-          <div class="field"><label for="memOffice">Assign to office</label><select id="memOffice">${(state.data.offices || []).map((o) => `<option value="${esc(o.OfficeId)}"${o.OfficeId === off.OfficeId ? ' selected' : ''}>${esc(o.ShortName)}</option>`).join('')}</select></div>
+          <div class="field"><label for="memOffice">Assign to office</label><select id="memOffice">${allOffices.map((o) => `<option value="${esc(o.OfficeId)}"${o.OfficeId === off.OfficeId ? ' selected' : ''}>${esc(o.ShortName)}</option>`).join('')}</select></div>
           <div class="form-full" style="text-align:right"><button type="submit" class="btn btn-sm" id="memSaveBtn">+ Add Membership</button></div>
         </form>
       </section>
 
       <section class="panel">
-        <div class="panel-head"><h2>Pilot Offices Directory (${(state.data.offices || []).length} offices: DPO + DIET + 15 Block BPO/BEEO pairs)</h2></div>
+        <div class="panel-head"><h2>Pilot Offices Directory (${allOffices.length} offices: DPO + DIET + 15 Block BPO/BEEO pairs)</h2></div>
         <div class="table-wrap">
-          <table><thead><tr><th>Code</th><th>Office</th><th>Type</th><th>Block</th><th>Palette</th></tr></thead><tbody>
-            ${(state.data.offices || []).map((o) => `<tr>
+          <table><thead><tr><th>Code</th><th>Office</th><th>Type</th><th>Block</th><th>Palette</th>${isDistAdmin ? '<th></th>' : ''}</tr></thead><tbody>
+            ${allOffices.map((o) => `<tr>
               <td class="mono small">${esc(o.Code)}</td>
               <td><strong>${esc(o.OfficeName)}</strong></td>
               <td><span class="badge b-neutral">${esc(o.OfficeType)}</span></td>
               <td>${esc(o.BlockName)}</td>
               <td><span style="display:inline-block;width:16px;height:16px;border-radius:4px;background:${esc(o.PrimaryColor)};vertical-align:middle"></span> <span style="display:inline-block;width:16px;height:16px;border-radius:4px;background:${esc(o.AccentColor)};vertical-align:middle"></span></td>
+              ${isDistAdmin ? `<td><button type="button" class="btn btn-ghost btn-xs" data-edit-office="${esc(o.OfficeId)}">Edit</button></td>` : ''}
             </tr>`).join('')}
           </tbody></table>
         </div>
       </section>
     `;
 
+    if ($('adminOfficePick')) {
+      $('adminOfficePick').addEventListener('change', (e) => {
+        state.adminEditOfficeId = e.target.value;
+        renderAdmin();
+      });
+    }
+    $('mainContent').querySelectorAll('[data-edit-office]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.adminEditOfficeId = btn.dataset.editOffice;
+        renderAdmin();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+    });
+
+    const uploadBrandingFile = async (assetType, file) => {
+      if (!file) return;
+      if (file.size > 5 * 1024 * 1024) throw new Error('Image exceeds the 5 MB limit.');
+      const read = await readFileAsBase64(file);
+      const mime = String(read.mimeType || '').toLowerCase();
+      if (!['image/png', 'image/jpeg', 'image/webp'].includes(mime)) {
+        throw new Error('Please choose a PNG, JPG, or WebP image.');
+      }
+      if (IS_DEMO) {
+        const dataUrl = `data:${mime};base64,${read.base64}`;
+        if (assetType === 'letterhead') editOff.LetterheadUrl = dataUrl;
+        else editOff.LogoUrl = dataUrl;
+        persistDemo();
+        renderAdmin();
+        toast(`Updated ${assetType} preview for ${editOff.ShortName} (Demo mode).`);
+        return;
+      }
+      toast(`Uploading ${assetType} to Google Drive…`);
+      await apiCall('office.uploadAsset', {
+        officeId: editOff.OfficeId,
+        assetType,
+        name: read.name,
+        mimeType: mime,
+        base64: read.base64
+      });
+      await refreshWorkspaceLive();
+      renderAdmin();
+      toast(`Uploaded ${assetType} for ${editOff.ShortName}. Open AI Draft to preview.`);
+    };
+
+    if ($('lhLogoFile')) {
+      $('lhLogoFile').addEventListener('change', async (e) => {
+        try { await uploadBrandingFile('logo', e.target.files && e.target.files[0]); }
+        catch (err) { toast(err.message); }
+      });
+    }
+    if ($('lhBannerFile')) {
+      $('lhBannerFile').addEventListener('change', async (e) => {
+        try { await uploadBrandingFile('letterhead', e.target.files && e.target.files[0]); }
+        catch (err) { toast(err.message); }
+      });
+    }
+    if ($('lhClearLogoBtn')) {
+      $('lhClearLogoBtn').addEventListener('click', () => {
+        $('lhLogo').value = '';
+        toast('Logo cleared — click Save office details to apply.');
+      });
+    }
+    if ($('lhClearBannerBtn')) {
+      $('lhClearBannerBtn').addEventListener('click', () => {
+        $('lhBannerUrl').value = '';
+        toast('Letterhead banner cleared — click Save office details to apply.');
+      });
+    }
+
     $('lhForm').addEventListener('submit', (e) => {
       e.preventDefault();
+      if (!canEdit) return;
       withBusy($('lhSaveBtn'), async () => {
         const payload = {
-          officeId: off.OfficeId, primaryColor: $('lhPri').value, accentColor: $('lhAcc').value,
-          letterheadTitle: $('lhTitle').value.trim(), letterheadSubtitle: $('lhSub').value.trim(),
-          address: $('lhAddr').value.trim(), logoUrl: $('lhLogo').value.trim()
+          officeId: editOff.OfficeId,
+          officeName: $('lhOffName').value.trim(),
+          shortName: $('lhShort').value.trim(),
+          code: $('lhCode').value.trim(),
+          blockName: $('lhBlock').value.trim(),
+          phone: $('lhPhone').value.trim(),
+          email: $('lhEmail').value.trim(),
+          primaryColor: $('lhPri').value,
+          accentColor: $('lhAcc').value,
+          letterheadTitle: $('lhTitle').value.trim(),
+          letterheadSubtitle: $('lhSub').value.trim(),
+          address: $('lhAddr').value.trim(),
+          logoUrl: $('lhLogo').value.trim(),
+          letterheadUrl: $('lhBannerUrl').value.trim()
         };
         try {
           if (IS_DEMO) {
-            off.PrimaryColor = payload.primaryColor; off.AccentColor = payload.accentColor;
-            off.LetterheadTitle = payload.letterheadTitle; off.LetterheadSubtitle = payload.letterheadSubtitle;
-            off.Address = payload.address; off.LogoUrl = payload.logoUrl;
+            Object.assign(editOff, {
+              OfficeName: payload.officeName || editOff.OfficeName,
+              ShortName: payload.shortName || editOff.ShortName,
+              Code: payload.code || editOff.Code,
+              BlockName: payload.blockName || editOff.BlockName,
+              Phone: payload.phone,
+              Email: payload.email,
+              PrimaryColor: payload.primaryColor,
+              AccentColor: payload.accentColor,
+              LetterheadTitle: payload.letterheadTitle,
+              LetterheadSubtitle: payload.letterheadSubtitle,
+              Address: payload.address,
+              LogoUrl: payload.logoUrl,
+              LetterheadUrl: payload.letterheadUrl
+            });
             persistDemo();
           } else {
             await apiCall('office.saveLetterhead', payload);
             await refreshWorkspaceLive();
           }
-          renderAdmin();
-          toast(`${off.ShortName} letterhead updated — open AI Draft to preview PDF.`);
+          renderNav(); renderAdmin();
+          toast(`${payload.shortName || editOff.ShortName} details saved — open AI Draft to preview.`);
         } catch (err) { toast(err.message); }
       });
     });
