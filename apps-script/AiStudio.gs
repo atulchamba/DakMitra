@@ -315,7 +315,7 @@ function generateAiDraft_(ctx, payload) {
   let subject = normalizeText_(payload.subject);
   const manualRefContext = normalizeText_(payload.refContext);
   const combinedRefContext = [manualRefContext, ref.refSummary].filter(Boolean).join(' | ');
-  const addresseeText = normalizeText_(payload.addresseeText || ref.inferredAddressee || 'All BPOs / BEEOs, District Chamba');
+  const addresseeText = normalizeText_(payload.addresseeText || ref.inferredAddressee);
   const interventionId = normalizeText_(payload.interventionId || ref.inferredInterventionId);
 
   if (!subject && !ref.hasReference) {

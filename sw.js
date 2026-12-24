@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE_NAME = 'dakmitra-shell-v9';
+const CACHE_NAME = 'dakmitra-shell-v10';
 const STATIC_ASSETS = [
   './icons/favicon-32.png',
   './icons/logo-192.png',
@@ -13,10 +13,10 @@ const STATIC_ASSETS = [
 const APP_SHELL = [
   './',
   './index.html',
-  './styles.css?v=9',
-  './site-config.js?v=9',
-  './demo-data.js?v=9',
-  './app.js?v=9'
+  './styles.css?v=10',
+  './site-config.js?v=10',
+  './demo-data.js?v=10',
+  './app.js?v=10'
 ];
 
 self.addEventListener('install', (event) => {

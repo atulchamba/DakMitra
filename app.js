@@ -33,8 +33,8 @@
       format: 'Letter',
       subject: '',
       interventionId: '',
-      addresseeText: 'All Block Project Officers (BPOs) & BEEOs,\nDistrict Chamba (H.P.)',
-      copyToText: '1. Deputy Director Elementary Education, Chamba (for information).\n2. Principal, DIET Saru.',
+      addresseeText: '',
+      copyToText: '',
       keyPoints: '',
       bodyText: '',
       signatoryName: '',
@@ -1126,7 +1126,7 @@
 
   function sampleDraftText(fmt, subj, addr) {
     const map = {
-      'Letter': `From:\n${activeOffice().LetterheadTitle}\n\nTo:\n${addr}\n\nSir/Madam,\n\n1. With reference to the subject cited above, action is required on priority basis.\n2. You are requested to submit the compliance note along with supporting scanned documents through DakMitra.\n\nYours faithfully,`,
+      'Letter': `From:\n${activeOffice().LetterheadTitle}\n\nTo:\n${addr || '[Recipient]'}\n\nSir/Madam,\n\n1. With reference to the subject cited above, action is required on priority basis.\n2. You are requested to submit the compliance note along with supporting scanned documents through DakMitra.\n\nYours faithfully,`,
       'Office Memorandum': `The undersigned is directed to state that all concerned officials are requested to review the matter and submit concise comments to this office within the stipulated timeline.\n\nAll heads of branches/interventions shall ensure strict adherence.`,
       'Office Order': `Consequent upon administrative requirements, it is hereby ordered that the work relating to "${subj}" shall be coordinated by the concerned officer/assistant with immediate effect.\n\nThese orders shall come into force immediately.`,
       'D.O. Letter': `Dear Shri/Smt.,\n\nI am writing personally regarding "${subj}". Your prompt intervention will help the district office compile verified records on time.\n\nI shall be grateful if the required report is shared by return via DakMitra.\n\nWith warm regards,\nYours sincerely,`,
@@ -1540,7 +1540,7 @@
                 <button type="button" class="btn btn-ghost btn-xs" id="saveToBtn" title="Save new lines in this box to DispatchRecipients">+ Save new</button>
               </div>
             </div>
-            <textarea id="dfAddr" style="min-height:66px">${esc(df.addresseeText)}</textarea>
+            <textarea id="dfAddr" style="min-height:66px" placeholder="Type recipient(s) or click Select recipients">${esc(df.addresseeText)}</textarea>
           </div>
           <div class="field" style="margin-bottom:10px">
             <label for="dfPoints">Instructions / key points for AI ${hasAnyRef ? 'reply' : 'draft'}</label>
@@ -1559,7 +1559,7 @@
                 <button type="button" class="btn btn-ghost btn-xs" id="saveCopyBtn" title="Save new lines in this box to DispatchRecipients">+ Save new</button>
               </div>
             </div>
-            <textarea id="dfCopy" style="min-height:62px">${esc(df.copyToText)}</textarea>
+            <textarea id="dfCopy" style="min-height:62px" placeholder="Optional — type or click Select recipients">${esc(df.copyToText)}</textarea>
           </div>
         </section>
 
