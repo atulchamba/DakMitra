@@ -9,24 +9,61 @@
  * 3. Renders per-office coloured letterhead HTML -> A4 PDF stored in the intervention folder.
  */
 
+function discoverGeminiModels_(apiKey) {
+  const res = UrlFetchApp.fetch(APP_CONFIG.GEMINI.MODELS_LIST_URL, {
+    method: 'get',
+    headers: { 'x-goog-api-key': apiKey },
+    muteHttpExceptions: true
+  });
+  if (res.getResponseCode() < 200 || res.getResponseCode() >= 300) return [];
+  const data = parseJsonSafe_(res.getContentText(), {});
+  const items = Array.isArray(data.models) ? data.models : [];
+  return items
+    .filter(function (m) {
+      const methods = Array.isArray(m.supportedGenerationMethods) ? m.supportedGenerationMethods : [];
+      const name = String(m.name || '').replace(/^models\//, '');
+      return methods.indexOf('generateContent') !== -1 &&
+        /^gemini-/i.test(name) &&
+        !/embedding|tts|live|audio|imagen|veo/i.test(name);
+    })
+    .map(function (m) { return String(m.name || '').replace(/^models\//, ''); })
+    .sort(function (a, b) {
+      const score = function (n) {
+        return (/flash/i.test(n) ? 10 : 0) + (/lite/i.test(n) ? -2 : 0) + (parseFloat((n.match(/gemini-(\d+(?:\.\d+)?)/i) || [])[1] || '0'));
+      };
+      return score(b) - score(a);
+    })
+    .slice(0, 6);
+}
+
 function callGemini_(parts, responseMime) {
-  const apiKey = getProp_('GEMINI_API_KEY');
+  const apiKey = normalizeText_(getProp_('GEMINI_API_KEY'));
   if (!apiKey) {
     throw new Error('GEMINI_API_KEY is not set in Apps Script Project Properties.');
   }
-  const preferred = getProp_('GEMINI_MODEL', APP_CONFIG.GEMINI.DEFAULT_MODEL);
-  const models = [preferred].concat(APP_CONFIG.GEMINI.FALLBACK_MODELS.filter(function (m) { return m !== preferred; }));
-  let lastErr = '';
 
-  for (let i = 0; i < models.length; i++) {
-    const model = models[i];
-    const url = APP_CONFIG.GEMINI.ENDPOINT_BASE + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(apiKey);
+  const cache = CacheService.getScriptCache();
+  const cachedModel = cache.get(APP_CONFIG.GEMINI.DISCOVERED_CACHE_KEY) || '';
+  const preferred = normalizeText_(getProp_('GEMINI_MODEL', APP_CONFIG.GEMINI.DEFAULT_MODEL));
+  const seen = {};
+  const candidates = [];
+  [preferred, cachedModel].concat(APP_CONFIG.GEMINI.FALLBACK_MODELS).forEach(function (m) {
+    if (m && !seen[m]) { seen[m] = true; candidates.push(m); }
+  });
+
+  const errors = [];
+  let discoveredTried = false;
+
+  for (let i = 0; i < candidates.length; i++) {
+    const model = candidates[i];
+    const url = APP_CONFIG.GEMINI.ENDPOINT_BASE + encodeURIComponent(model) + ':generateContent';
     const body = { contents: [{ parts: parts }] };
     if (responseMime) body.generationConfig = { responseMimeType: responseMime, temperature: 0.2 };
 
     const res = UrlFetchApp.fetch(url, {
       method: 'post',
       contentType: 'application/json',
+      headers: { 'x-goog-api-key': apiKey }, // Supports both AQ. Auth keys and AIza keys
       payload: JSON.stringify(body),
       muteHttpExceptions: true
     });
@@ -36,11 +73,28 @@ function callGemini_(parts, responseMime) {
       const text = json && json.candidates && json.candidates[0] &&
         json.candidates[0].content && json.candidates[0].content.parts &&
         json.candidates[0].content.parts.map(function (p) { return p.text || ''; }).join('\n');
-      if (text) return { text: text, model: model };
+      if (text) {
+        try { cache.put(APP_CONFIG.GEMINI.DISCOVERED_CACHE_KEY, model, 21600); } catch (e) { /* optional */ }
+        return { text: text, model: model };
+      }
     }
-    lastErr = 'HTTP ' + code + ' (' + model + ')';
+    const errBody = parseJsonSafe_(res.getContentText(), {});
+    const detail = (errBody && errBody.error && errBody.error.message) ? ' - ' + String(errBody.error.message).slice(0, 120) : '';
+    errors.push('HTTP ' + code + ' (' + model + ')' + detail);
+
+    // Stop immediately on auth/key errors; no point trying other models.
+    if (code === 401 || code === 403) break;
+
+    // If hardcoded models all returned 404, auto-discover currently available models once.
+    if (!discoveredTried && code === 404 && i === candidates.length - 1) {
+      discoveredTried = true;
+      const liveModels = discoverGeminiModels_(apiKey);
+      liveModels.forEach(function (lm) {
+        if (!seen[lm]) { seen[lm] = true; candidates.push(lm); }
+      });
+    }
   }
-  throw new Error('AI request failed across configured models. Last error: ' + lastErr);
+  throw new Error('AI request failed: ' + errors.join(' | '));
 }
 
 /**
