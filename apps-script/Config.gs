@@ -274,7 +274,7 @@ function getSeedOffices_() {
       AccentColor: '#a47148',
       LetterheadTitle: 'Office of the Block Project Officer (Samagra Shiksha)',
       LetterheadSubtitle: 'Education Block ' + blk + ', District Chamba (H.P.)',
-      Address: blk + ', Distt. Chamba, Himachal Pradesh'
+      Address: 'Educational Block ' + blk + ', Distt. Chamba, Himachal Pradesh'
     });
     blockOffices.push({
       OfficeId: 'off-beeo-' + num,
@@ -288,7 +288,7 @@ function getSeedOffices_() {
       AccentColor: '#9a3412',
       LetterheadTitle: 'Office of the Block Elementary Education Officer',
       LetterheadSubtitle: 'Education Block ' + blk + ', District Chamba (H.P.)',
-      Address: blk + ', Distt. Chamba, Himachal Pradesh'
+      Address: 'Educational Block ' + blk + ', Distt. Chamba, Himachal Pradesh'
     });
   });
 

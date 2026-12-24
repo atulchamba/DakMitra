@@ -81,7 +81,7 @@
       AccentColor: '#9c6644',
       LetterheadTitle: 'Office of the Block Project Officer (Samagra Shiksha)',
       LetterheadSubtitle: `Education Block ${blk}, District Chamba (H.P.)`,
-      Address: `${blk}, Distt. Chamba, Himachal Pradesh`,
+      Address: `Educational Block ${blk}, Distt. Chamba, Himachal Pradesh`,
       Phone: '',
       Email: '',
       LogoUrl: 'icons/logo-192.png'
@@ -97,7 +97,7 @@
       AccentColor: '#a23b26',
       LetterheadTitle: 'Office of the Block Elementary Education Officer',
       LetterheadSubtitle: `Education Block ${blk}, District Chamba (H.P.)`,
-      Address: `${blk}, Distt. Chamba, Himachal Pradesh`,
+      Address: `Educational Block ${blk}, Distt. Chamba, Himachal Pradesh`,
       Phone: '',
       Email: '',
       LogoUrl: 'icons/logo-192.png'
