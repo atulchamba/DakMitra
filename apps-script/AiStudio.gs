@@ -140,6 +140,26 @@ function ocrInwardScan_(ctx, payload) {
   };
 }
 
+function stripLeadingSubjectLine_(bodyText) {
+  const lines = String(bodyText || '').split(/\r?\n/);
+  let seenNonEmpty = 0;
+  const out = [];
+  let removed = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.trim()) seenNonEmpty++;
+    if (!removed && seenNonEmpty <= 8 && /^\s*(?:Subject|Sub\.?)\s*:/i.test(line)) {
+      removed = true;
+      if (i + 1 < lines.length && !lines[i + 1].trim() && out.length && !out[out.length - 1].trim()) {
+        i++;
+      }
+      continue;
+    }
+    out.push(line);
+  }
+  return removed ? out.join('\n').replace(/^\s+/, '') : String(bodyText || '');
+}
+
 function loadDriveInlinePart_(driveFileId) {
   const id = normalizeText_(driveFileId);
   if (!id) return null;
@@ -303,12 +323,12 @@ function generateAiDraft_(ctx, payload) {
   }
 
   const formatGuide = {
-    'Letter': 'Formal Government Letter with "From:", "To:", "Subject:", "Ref.:", "Sir/Madam,", numbered paragraphs, and "Yours faithfully,".',
-    'Office Memorandum': 'Office Memorandum (O.M.) with centered heading "OFFICE MEMORANDUM", Subject line, third-person concise paragraphs, and "To:" list at bottom.',
-    'Office Order': 'Office Order with centered heading "OFFICE ORDER", crisp operative directions, effective date, and distribution list.',
-    'D.O. Letter': 'Demi-Official (D.O.) Letter with "D.O. No.", personal salutation "Dear Shri/Smt.", concise collaborative tone, and "Yours sincerely,".',
-    'U.O. Note': 'Unofficial (U.O.) Note with "Subject:", brief contextual note for inter-office concurrence/comments, and "U.O. No. & Date" block at bottom.',
-    'Endorsement': 'Endorsement copying a parent communication with "Copy forwarded to:" numbered list stating "for information / necessary action".'
+    'Letter': 'Formal Government Letter body with "From:", "To:", "Ref.:", "Sir/Madam,", numbered paragraphs, and "Yours faithfully," (do NOT include a Subject: line).',
+    'Office Memorandum': 'Office Memorandum (O.M.) body with third-person concise paragraphs and "To:" list at bottom (do NOT repeat the "OFFICE MEMORANDUM" heading or Subject: line).',
+    'Office Order': 'Office Order body with crisp operative directions, effective date, and distribution list (do NOT repeat the "OFFICE ORDER" heading or Subject: line).',
+    'D.O. Letter': 'Demi-Official (D.O.) Letter body with personal salutation "Dear Shri/Smt.", concise collaborative tone, and "Yours sincerely," (do NOT include a Subject: line).',
+    'U.O. Note': 'Unofficial (U.O.) Note body with brief contextual note for inter-office concurrence/comments and "U.O. No. & Date" block at bottom (do NOT include a Subject: line).',
+    'Endorsement': 'Endorsement copying a parent communication with "Copy forwarded to:" numbered list stating "for information / necessary action" (do NOT include a Subject: line).'
   }[format];
 
   const promptLines = [
@@ -318,7 +338,8 @@ function generateAiDraft_(ctx, payload) {
     'Subject: ' + (subject || ref.inferredSubject || '(derive concise official subject from the reference letter/document)'),
     'Addressee: ' + addresseeText,
     'Reference context: ' + combinedRefContext,
-    'Key points from staff (keep faithful, do not invent facts/dates/amounts): ' + normalizeText_(payload.keyPoints)
+    'Key points from staff (keep faithful, do not invent facts/dates/amounts): ' + normalizeText_(payload.keyPoints),
+    'IMPORTANT FORMATTING RULE: The letterhead template already prints the office header, format heading, and "Subject:" line above the body. Do NOT repeat the "Subject:" / "Sub.:" line inside the body text.'
   ];
   if (ref.hasReference) {
     promptLines.push(
@@ -333,17 +354,17 @@ function generateAiDraft_(ctx, payload) {
   let bodyText;
   if (needSubjectFromAi) {
     promptLines.push(
-      'Return ONLY valid JSON with keys: { "subject": "concise official subject line", "bodyText": "clean ready-to-approve plain text without markdown symbols like ** or ##" }.'
+      'Return ONLY valid JSON with keys: { "subject": "concise official subject line", "bodyText": "clean ready-to-approve plain text without markdown symbols like ** or ## and without repeating the Subject: line" }.'
     );
     out = callGemini_([{ text: promptLines.join('\n') }].concat(ref.inlineParts), 'application/json');
     const parsed = parseJsonSafe_(out.text, null);
     subject = normalizeText_(parsed && parsed.subject) || 'Official reply to attached letter';
-    bodyText = normalizeText_(parsed && parsed.bodyText) || out.text.trim();
+    bodyText = stripLeadingSubjectLine_(normalizeText_(parsed && parsed.bodyText) || out.text.trim());
   } else {
     subject = subject || ref.inferredSubject;
     promptLines.push('Write clean, crisp, ready-to-approve plain text (no markdown symbols like ** or ##).');
     out = callGemini_([{ text: promptLines.join('\n') }].concat(ref.inlineParts));
-    bodyText = out.text.trim();
+    bodyText = stripLeadingSubjectLine_(out.text.trim());
   }
 
   const saved = appendRecord_('Drafts', {
@@ -460,7 +481,7 @@ function generateLetterheadPdf_(ctx, data) {
     '<p class="fmt">' + escapeHtml_(data.format || 'Letter') + '</p>' +
     (data.addresseeText ? '<p><strong>To:</strong><br>' + escapeHtml_(data.addresseeText).replace(/\n/g, '<br>') + '</p>' : '') +
     '<p class="subj">Subject: ' + escapeHtml_(data.subject || '') + '</p>' +
-    '<div class="body">' + escapeHtml_(data.bodyText || '') + '</div>' +
+    '<div class="body">' + escapeHtml_(stripLeadingSubjectLine_(data.bodyText || '')) + '</div>' +
     '<div class="sig"><strong>' + escapeHtml_(data.signatoryName || '') + '</strong><br>' +
       escapeHtml_(data.signatoryDesignation || '') + '<br>' + escapeHtml_(office.ShortName || office.OfficeName) + '</div>' +
     (data.copyToText ? '<div class="copy"><strong>Copy to:</strong><br>' + escapeHtml_(data.copyToText).replace(/\n/g, '<br>') + '</div>' : '') +

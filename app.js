@@ -1103,13 +1103,34 @@
   }
 
   /* -------------------- View 6: AI Draft & Coloured Letterhead PDF -------------------- */
+  function stripDuplicateSubjectLine(bodyText) {
+    const lines = String(bodyText || '').split(/\r?\n/);
+    let seenNonEmpty = 0;
+    const out = [];
+    let removed = false;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (line.trim()) seenNonEmpty++;
+      if (!removed && seenNonEmpty <= 8 && /^\s*(?:Subject|Sub\.?)\s*:/i.test(line)) {
+        removed = true;
+        // Drop a single blank line directly following the removed Subject line
+        if (i + 1 < lines.length && !lines[i + 1].trim() && out.length && !out[out.length - 1].trim()) {
+          i++;
+        }
+        continue;
+      }
+      out.push(line);
+    }
+    return removed ? out.join('\n').replace(/^\s+/, '') : String(bodyText || '');
+  }
+
   function sampleDraftText(fmt, subj, addr) {
     const map = {
-      'Letter': `From:\n${activeOffice().LetterheadTitle}\n\nTo:\n${addr}\n\nSubject: ${subj}\n\nSir/Madam,\n\n1. With reference to the subject cited above, action is required on priority basis.\n2. You are requested to submit the compliance note along with supporting scanned documents through DakMitra.\n\nYours faithfully,`,
-      'Office Memorandum': `Subject: ${subj}\n\nThe undersigned is directed to state that all concerned officials are requested to review the matter and submit concise comments to this office within the stipulated timeline.\n\nAll heads of branches/interventions shall ensure strict adherence.`,
+      'Letter': `From:\n${activeOffice().LetterheadTitle}\n\nTo:\n${addr}\n\nSir/Madam,\n\n1. With reference to the subject cited above, action is required on priority basis.\n2. You are requested to submit the compliance note along with supporting scanned documents through DakMitra.\n\nYours faithfully,`,
+      'Office Memorandum': `The undersigned is directed to state that all concerned officials are requested to review the matter and submit concise comments to this office within the stipulated timeline.\n\nAll heads of branches/interventions shall ensure strict adherence.`,
       'Office Order': `Consequent upon administrative requirements, it is hereby ordered that the work relating to "${subj}" shall be coordinated by the concerned officer/assistant with immediate effect.\n\nThese orders shall come into force immediately.`,
       'D.O. Letter': `Dear Shri/Smt.,\n\nI am writing personally regarding "${subj}". Your prompt intervention will help the district office compile verified records on time.\n\nI shall be grateful if the required report is shared by return via DakMitra.\n\nWith warm regards,\nYours sincerely,`,
-      'U.O. Note': `Subject: ${subj}\n\nThe file/proposal on the subject noted above is referred for perusal, factual verification, and concurrence of the concerned branch before placing before the competent authority.\n\nEarly return of the note is requested.`,
+      'U.O. Note': `The file/proposal on the subject noted above is referred for perusal, factual verification, and concurrence of the concerned branch before placing before the competent authority.\n\nEarly return of the note is requested.`,
       'Endorsement': `Copy forwarded to the under-mentioned offices for information and necessary action with reference to "${subj}":\n\n1. All BPOs & BEEOs, District Chamba (H.P.)\n2. Concerned Intervention Coordinator, DIET Saru.`
     };
     return map[fmt] || map.Letter;
@@ -1559,7 +1580,7 @@
             </div>
             <div class="lh-format">${esc(df.format)}</div>
             <div class="small"><strong>Subject:</strong> <span id="pvSubj">${esc(df.subject || '(Enter subject)')}</span></div>
-            <div class="lh-body" id="pvBody">${esc(df.bodyText || sampleDraftText(df.format, df.subject || 'Subject line', df.addresseeText))}</div>
+            <div class="lh-body" id="pvBody">${esc(stripDuplicateSubjectLine(df.bodyText || sampleDraftText(df.format, df.subject || 'Subject line', df.addresseeText)))}</div>
             <div class="lh-sig">
               <strong>${esc(df.signatoryName || 'Authorized Signatory')}</strong><br>
               ${esc(df.signatoryDesignation || off.ShortName)}<br>
@@ -1668,7 +1689,7 @@
       df.bodyText = $('dfBody').value;
       df.copyToText = $('dfCopy').value;
       $('pvSubj').textContent = df.subject || '(Enter subject)';
-      $('pvBody').textContent = df.bodyText;
+      $('pvBody').textContent = stripDuplicateSubjectLine(df.bodyText);
       if ($('pvCopy')) $('pvCopy').textContent = df.copyToText;
       if ($('pvCopyWrap')) $('pvCopyWrap').hidden = !df.copyToText.trim();
     };
@@ -1719,7 +1740,7 @@
           df.addresseeText = saved.AddresseeText || df.addresseeText;
           df.interventionId = saved.InterventionId || df.interventionId;
           df.refContext = saved.RefContext || df.refContext;
-          df.bodyText = saved.BodyText;
+          df.bodyText = stripDuplicateSubjectLine(saved.BodyText);
           df.status = saved.Status;
         }
         renderDraft();
