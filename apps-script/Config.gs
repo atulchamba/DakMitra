@@ -16,15 +16,35 @@ const APP_CONFIG = {
   MAX_UPLOAD_BYTES: 10 * 1024 * 1024, // 10 MB per scan/attachment
   ALLOWED_MIMES: [
     'application/pdf',
-    'image/jpeg',
-    'image/png',
-    'image/webp',
     'application/msword',
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     'application/vnd.ms-excel',
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'application/vnd.ms-powerpoint',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation',
     'text/plain',
-    'text/csv'
+    'text/csv',
+    'application/rtf',
+    'text/rtf',
+    'application/vnd.oasis.opendocument.text',
+    'application/vnd.oasis.opendocument.spreadsheet',
+    'application/vnd.oasis.opendocument.presentation',
+    'image/jpeg',
+    'image/png',
+    'image/gif',
+    'image/webp',
+    'application/zip',
+    'application/x-zip-compressed',
+    'audio/mpeg',
+    'audio/mp3',
+    'audio/wav',
+    'audio/x-wav'
+  ],
+  ALLOWED_EXTENSIONS: [
+    'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx',
+    'txt', 'csv', 'rtf', 'odt', 'ods', 'odp',
+    'jpg', 'jpeg', 'png', 'gif', 'webp',
+    'zip', 'mp3', 'wav'
   ],
   AUTH: {
     TOKENINFO_URL: 'https://oauth2.googleapis.com/tokeninfo',
@@ -203,6 +223,32 @@ const SCHEMA = {
     name: 'AppMeta',
     textCols: ['Key', 'Value'],
     headers: ['Key', 'Value', 'UpdatedAt']
+  },
+  Documents: {
+    name: 'Documents',
+    textCols: ['DocId', 'DocNo', 'ParentDocId', 'OfficeId', 'RefNo', 'InterventionId', 'DriveFileId', 'VisibleFrom', 'VisibleUntil'],
+    headers: [
+      'DocId', 'DocNo', 'ParentDocId', 'RecordKind', 'OfficeId',
+      'Subject', 'FileName', 'Category', 'RefNo', 'IssueDate',
+      'AddressedTo', 'Sender', 'InterventionId', 'CoordinatorEmail', 'CoordinatorName',
+      'Description', 'Visibility', 'PubState', 'VisibleFrom', 'VisibleUntil',
+      'AllowedGroups', 'AlternateUrl', 'DriveFileId', 'FileUrl', 'MimeType',
+      'FileSize', 'NeedsReview', 'UploadedByName', 'UploadedByEmail', 'UploadedAt',
+      'IsDeleted', 'UpdatedAt'
+    ]
+  },
+  CategoryRequests: {
+    name: 'CategoryRequests',
+    textCols: ['RequestId', 'DocId'],
+    headers: [
+      'RequestId', 'DocId', 'RequestedName', 'RequestedByEmail',
+      'Status', 'ResolvedName', 'ResolvedBy', 'ResolvedAt', 'CreatedAt'
+    ]
+  },
+  Likes: {
+    name: 'Likes',
+    textCols: ['LikeId', 'DocId', 'PersonKey'],
+    headers: ['LikeId', 'DocId', 'PersonKey', 'CreatedAt']
   }
 };
 

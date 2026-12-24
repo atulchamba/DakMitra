@@ -51,9 +51,10 @@ function doPost(e) {
     const action = req.action;
     const payload = req.payload || {};
 
-    // Unauthenticated auth routes
+    // Unauthenticated auth & public routes
     if (action === 'auth.googleSignIn') return jsonOutput_({ ok: true, result: googleSignIn_(payload.idToken) });
     if (action === 'auth.signOut') return jsonOutput_({ ok: true, result: signOut_(req.session) });
+    if (action === 'docs.like') return jsonOutput_({ ok: true, result: toggleDocLike_(payload.docId, payload.personKey) });
 
     // Passive poll: do NOT extend idle session TTL
     if (action === 'sync.stamp') {
@@ -82,7 +83,12 @@ function doPost(e) {
       'intervention.save': function () { return saveIntervention_(ctx, payload); },
       'people.addMembership': function () { return addPersonMembership_(ctx, payload); },
       'recipients.save': function () { return saveRecipientsApi_(ctx, payload); },
-      'auth.checkEmail': function () { return checkEmailAccess_(ctx, payload.email); }
+      'auth.checkEmail': function () { return checkEmailAccess_(ctx, payload.email); },
+      'docs.list': function () { return listDocuments_(ctx, payload); },
+      'docs.upload': function () { return uploadDocument_(ctx, payload); },
+      'docs.update': function () { return updateDocument_(ctx, payload); },
+      'docs.addEnclosure': function () { return addEnclosure_(ctx, payload); },
+      'docs.delete': function () { return deleteDocument_(ctx, payload); }
     };
 
     if (!Object.prototype.hasOwnProperty.call(routes, action)) {

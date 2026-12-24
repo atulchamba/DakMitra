@@ -9,7 +9,7 @@ const { execFileSync } = require('child_process');
 const ROOT = path.join(__dirname, '..');
 
 // 1. Syntax check every JS and GS file
-const jsFiles = ['site-config.js', 'strings.js', 'demo-data.js', 'app.js', 'sw.js'];
+const jsFiles = ['site-config.js', 'strings.js', 'documents.js', 'demo-data.js', 'app.js', 'sw.js'];
 const gsFiles = fs.readdirSync(path.join(ROOT, 'apps-script'))
   .filter((f) => f.endsWith('.gs'))
   .map((f) => path.join('apps-script', f));
@@ -54,7 +54,7 @@ vm.runInContext(fs.readFileSync(path.join(ROOT, 'apps-script', 'Config.gs'), 'ut
 vm.runInContext(fs.readFileSync(path.join(ROOT, 'apps-script', 'Core.gs'), 'utf8'), sandbox);
 
 const schemaKeys = Object.keys(vm.runInContext('SCHEMA', sandbox));
-assert.strictEqual(schemaKeys.length, 13, `Expected 13 normalized tabs, got ${schemaKeys.length}`);
+assert.strictEqual(schemaKeys.length, 16, `Expected 16 normalized tabs, got ${schemaKeys.length}`);
 const formats = vm.runInContext('ENUMS.MANUAL_FORMATS', sandbox);
 assert.deepStrictEqual(
   Array.from(formats),
@@ -65,7 +65,7 @@ const seedOffices = Array.from(vm.runInContext('getSeedOffices_()', sandbox));
 assert.strictEqual(seedOffices.length, 32, 'Expected DPO + DIET + 15 BPO + 15 BEEO = 32 pilot offices');
 const uniqueOfficeIds = new Set(seedOffices.map((o) => o.OfficeId));
 assert.strictEqual(uniqueOfficeIds.size, 32, 'Duplicate OfficeId detected');
-console.log('PASS: 13 normalized sheet tabs, 6 HP manual formats, and 32 unique pilot offices verified.');
+console.log('PASS: 16 normalized sheet tabs, 6 HP manual formats, and 32 unique pilot offices verified.');
 
 // 4. Validate Core security & helper utilities
 assert.strictEqual(sandbox.escapeHtml_('<script>"x"</script>'), '&lt;script&gt;&quot;x&quot;&lt;/script&gt;');
@@ -202,7 +202,67 @@ assert.doesNotThrow(() => authSandbox.assertNotLastAdmin_('admin1@test.in', 'off
 
 const htmlSrc = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
 const swSrc = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-assert.ok(htmlSrc.includes('strings.js?v=17'), 'Expected strings.js?v=17 in index.html');
+assert.ok(htmlSrc.includes('strings.js?v=18') && htmlSrc.includes('documents.js?v=18'), 'Expected v=18 scripts in index.html');
 assert.ok(htmlSrc.includes('#0E5A4F'), 'Expected evergreen #0E5A4F theme-color');
-assert.ok(swSrc.includes('dakmitra-shell-v17') && swSrc.includes('SKIP_WAITING'), 'Expected SW v17 with SKIP_WAITING');
-console.log('PASS: Phase 1 strings, canonical role mapping, clerk/owner detection, safeguards, and SW v17 verified.');
+assert.ok(swSrc.includes('dakmitra-shell-v18') && swSrc.includes('SKIP_WAITING'), 'Expected SW v18 with SKIP_WAITING');
+console.log('PASS: Phase 1 strings, canonical role mapping, clerk/owner detection, safeguards, and SW v18 verified.');
+
+// 11. Phase 2 checks: permanent numbering, magic bytes, IST window, RBAC, public filter/number search
+const docsDb = {
+  AppMeta: [{ Key: 'NEXT_DOC_NO', Value: '12' }],
+  Documents: [
+    { DocId: 'd4', DocNo: '4', RecordKind: 'Document', Visibility: 'Public', PubState: 'Published', IsDeleted: 'FALSE' },
+    { DocId: 'd4_9', DocNo: '4.9', ParentDocId: 'd4', RecordKind: 'Reply', Visibility: 'Public', PubState: 'Published', IsDeleted: 'FALSE' },
+    { DocId: 'd12', DocNo: '12', RecordKind: 'Document', Visibility: 'Private', PubState: 'Published', AllowedGroups: 'BEEOs', IsDeleted: 'FALSE' },
+    { DocId: 'd12_z', DocNo: '12-Z', ParentDocId: 'd12', RecordKind: 'Enclosure', Visibility: 'Private', PubState: 'Published', IsDeleted: 'FALSE' }
+  ]
+};
+const docSandbox = {
+  console, Date, Math, String, Number, Object, Array, RegExp, JSON,
+  Utilities: { formatDate: (d) => d.toISOString().slice(0, 10) },
+  LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },
+  readRecords_: (t) => docsDb[t] || [],
+  appendRecord_: (t, r) => { (docsDb[t] = docsDb[t] || []).push(r); return r; },
+  updateRecordByKey_: (t, k, v, p) => {
+    const row = (docsDb[t] || []).find((x) => x[k] === v);
+    if (row) Object.assign(row, p);
+    return row;
+  }
+};
+vm.createContext(docSandbox);
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'apps-script', 'Config.gs'), 'utf8'), docSandbox);
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'apps-script', 'Core.gs'), 'utf8'), docSandbox);
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'apps-script', 'Auth.gs'), 'utf8'), docSandbox);
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'apps-script', 'Documents.gs'), 'utf8'), docSandbox);
+
+assert.strictEqual(docSandbox.excelColLabel_(1), 'A');
+assert.strictEqual(docSandbox.excelColLabel_(26), 'Z');
+assert.strictEqual(docSandbox.excelColLabel_(27), 'AA');
+assert.strictEqual(docSandbox.nextReplyDocNo_('4'), '4.10');
+assert.strictEqual(docSandbox.nextEnclosureDocNo_('12'), '12-AA');
+assert.strictEqual(docSandbox.nextWholeDocNo_(), '13'); // strictly > existing #12!
+assert.strictEqual(docSandbox.sanitizeDocFileName_('my/bad:name', 'report.pdf'), 'my_bad_name.pdf');
+assert.strictEqual(docSandbox.verifyFileMagicBytes_([0x25, 0x50, 0x44, 0x46, 0x2D], 'pdf', 'application/pdf'), true);
+assert.throws(() => docSandbox.verifyFileMagicBytes_([0x41, 0x42, 0x43, 0x44, 0x45], 'pdf', 'application/pdf'), /PDF header/);
+assert.throws(() => docSandbox.verifyFileMagicBytes_([0x00], 'mp4', 'video/mp4'), /Video files are not allowed/);
+assert.strictEqual(docSandbox.isWithinVisibilityWindow_({ VisibleFrom: '2026-01-01', VisibleUntil: '2026-12-31' }, '2026-06-15'), true);
+assert.strictEqual(docSandbox.isWithinVisibilityWindow_({ VisibleUntil: '2026-01-01' }, '2026-06-15'), false);
+assert.strictEqual(docSandbox.canUserViewDocument_({ appRole: '', activeOffice: { officeType: 'BPO' }, email: 'bpo@test.in' }, docsDb.Documents[2]), false);
+assert.strictEqual(docSandbox.canUserViewDocument_({ appRole: '', activeOffice: { officeType: 'BEEO' }, email: 'beeo@test.in' }, docsDb.Documents[2]), true);
+assert.strictEqual(docSandbox.canUserViewDocument_({ appRole: '', activeOffice: { officeType: 'District' }, email: 'c@test.in' }, { Visibility: 'Private', PubState: 'Published', AllowedGroups: 'Concerned Coordinator', CoordinatorEmail: 'c@test.in', IsDeleted: 'FALSE' }), true);
+
+const feDocSandbox = { window: {}, location: { search: '' }, URLSearchParams, history: { replaceState: () => {}, state: {} }, Date, Math, Array, Set, JSON, localStorage: { getItem: () => null, setItem: () => {} } };
+vm.createContext(feDocSandbox);
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'documents.js'), 'utf8'), feDocSandbox);
+const dm = feDocSandbox.window.DAKMITRA_DOCS;
+assert.strictEqual(dm.validateClientFile({ name: 'clip.mp4', type: 'video/mp4', size: 100 }), 'Video files are not allowed.');
+const samplePub = [
+  { id: '1', docNo: '4', serial: '#4', title: 'Scholarship Order', category: 'Office Orders', intervention: 'FLN', coordinator: 'Atul', issueDateIso: '2026-12-20', uploadedDateIso: '2026-12-20', searchChildNos: '4.1 4.10' },
+  { id: '2', docNo: '12', serial: '#12', title: 'Training Notice', category: 'Notifications', intervention: 'DIKSHA', coordinator: 'Suresh', issueDateIso: '2025-05-10', uploadedDateIso: '2025-05-10', searchChildNos: '12-A' }
+];
+assert.strictEqual(dm.filterAndSortPublicDocs(samplePub, { q: '4.10' })[0].id, '1');
+assert.strictEqual(dm.filterAndSortPublicDocs(samplePub, { q: '12-A' })[0].id, '2');
+assert.strictEqual(dm.filterAndSortPublicDocs(samplePub, { q: '#4' })[0].id, '1');
+assert.strictEqual(dm.filterAndSortPublicDocs(samplePub, { q: 'order scholarship' })[0].id, '1');
+assert.strictEqual(dm.filterAndSortPublicDocs(samplePub, { year: '2025' }).length, 1);
+console.log('PASS: Phase 2 permanent numbering, magic bytes, IST window, RBAC, and public search/filters verified.');

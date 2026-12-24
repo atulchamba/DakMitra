@@ -875,23 +875,33 @@ function buildPublicPayload_() {
   const intsById = {};
   readRecords_('Interventions').forEach(function (i) { intsById[i.InterventionId] = i.Name; });
 
-  const docs = [];
+  const docsFeed = buildDocsForPublicFeed_();
+  const docs = docsFeed.documents.slice();
   readRecords_('OutwardRegister')
     .filter(function (o) { return o.Visibility === 'Public'; })
     .forEach(function (o) {
       docs.push({
         id: o.DispatchId,
+        docNo: '',
         serial: o.DispatchNo,
         title: o.Subject,
         office: officesById[o.OfficeId] || o.OfficeId,
         format: o.Format,
+        category: o.Format,
         intervention: intsById[o.InterventionId] || '',
+        coordinator: '',
         issueDate: formatDateDisplay_(o.DispatchDate),
         issueDateIso: o.DispatchDate,
+        uploadedAt: o.CreatedAt || '',
+        uploadedDateIso: String(o.CreatedAt || o.DispatchDate || '').slice(0, 10),
         refNo: o.RefNo,
         summary: o.Summary || buildSnippet_(o.BodyText, []),
         viewUrl: safeDriveUrl_(o.PdfUrl),
-        downloadUrl: o.DriveFileId ? 'https://drive.google.com/uc?export=download&id=' + encodeURIComponent(o.DriveFileId) : ''
+        downloadUrl: o.DriveFileId ? 'https://drive.google.com/uc?export=download&id=' + encodeURIComponent(o.DriveFileId) : '',
+        enclosures: [],
+        replies: [],
+        searchChildNos: '',
+        likesCount: 0
       });
     });
 
@@ -900,25 +910,35 @@ function buildPublicPayload_() {
     .forEach(function (r) {
       docs.push({
         id: r.EntryId,
+        docNo: '',
         serial: r.DiaryNo,
         title: r.Subject,
         office: officesById[r.OfficeId] || r.OfficeId,
         format: 'Circular',
+        category: 'Circulars & Instructions',
         intervention: intsById[r.InterventionId] || '',
+        coordinator: '',
         issueDate: formatDateDisplay_(r.LetterDate || r.ReceivedDate),
         issueDateIso: r.LetterDate || r.ReceivedDate,
+        uploadedAt: r.CreatedAt || '',
+        uploadedDateIso: String(r.CreatedAt || r.ReceivedDate || '').slice(0, 10),
         refNo: r.LetterNo,
         summary: buildSnippet_(r.Remarks || r.ExtractedText, []),
         viewUrl: safeDriveUrl_(r.FileUrl),
-        downloadUrl: r.DriveFileId ? 'https://drive.google.com/uc?export=download&id=' + encodeURIComponent(r.DriveFileId) : ''
+        downloadUrl: r.DriveFileId ? 'https://drive.google.com/uc?export=download&id=' + encodeURIComponent(r.DriveFileId) : '',
+        enclosures: [],
+        replies: [],
+        searchChildNos: '',
+        likesCount: 0
       });
     });
 
-  docs.sort(function (a, b) { return String(b.issueDateIso || '').localeCompare(String(a.issueDateIso || '')); });
+  docs.sort(function (a, b) { return String(b.issueDateIso || b.uploadedDateIso || '').localeCompare(String(a.issueDateIso || a.uploadedDateIso || '')); });
   return {
     district: APP_CONFIG.DISTRICT,
     updatedAt: nowIso_(),
     offices: Object.keys(officesById).map(function (id) { return { id: id, name: officesById[id] }; }),
-    documents: docs
+    documents: docs,
+    withdrawnIds: docsFeed.withdrawnIds || []
   };
 }

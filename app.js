@@ -8,6 +8,7 @@
 (function () {
   const CFG = window.DAKMITRA_CONFIG || {};
   const STR = window.DAKMITRA_STRINGS || {};
+  const DM_DOCS = window.DAKMITRA_DOCS || null;
   const IS_DEMO = !CFG.API_URL;
   const SESSION_KEY = 'dakmitra-live-session-v1';
   const SAVED_KEY = 'dakmitra-saved-v1';
@@ -18,6 +19,7 @@
   const RECIPIENT_STATUSES = ['Sent', 'Received', 'Replied', 'Accepted', 'Returned'];
   const ROLES = ['Uploader', 'Publisher', 'Administrator', 'Clerk', 'Coordinator', 'Assistant', 'Officer', 'Admin'];
 
+  const initPubUrl = DM_DOCS ? DM_DOCS.readFiltersFromUrl() : {};
   const state = {
     view: 'public',
     pendingView: '',
@@ -30,10 +32,58 @@
     memberships: [],
     data: null,
     publicDocsLive: null,
+    withdrawnIds: [],
+    publicUpdatedAt: '',
+    isOfflineFeed: false,
+    docsList: [],
+    docsLoaded: false,
+    docsTab: 'manage',
+    docsFilter: { q: '', needsReview: false },
+    wizard: {
+      step: 1,
+      file: null,
+      scanPages: [],
+      enclosures: [],
+      subject: '',
+      fileName: '',
+      category: '',
+      otherCategory: '',
+      refNo: '',
+      issueDate: '',
+      addressedTo: '',
+      sender: '',
+      interventionId: '',
+      coordinatorEmail: '',
+      coordinatorName: '',
+      description: '',
+      alternateUrl: '',
+      visibility: 'Private',
+      pubState: 'Draft',
+      visibleFrom: '',
+      visibleUntil: '',
+      allowedGroups: [],
+      notifyCoordinator: true,
+      askDiaryClerk: true,
+      dismissedDraft: false
+    },
     stamp: '',
     pollTimer: null,
     searchResultsLive: null,
-    publicFilter: { q: '', office: '', format: '', intervention: '', layout: 'grid', limit: CFG.PAGE_SIZE || 12 },
+    publicFilter: {
+      q: initPubUrl.q || '',
+      office: initPubUrl.office || '',
+      category: initPubUrl.category || '',
+      format: '',
+      intervention: initPubUrl.intervention || '',
+      coordinator: initPubUrl.coordinator || '',
+      year: initPubUrl.year || '',
+      uploadedPreset: initPubUrl.uploadedPreset || '',
+      uploadedFrom: initPubUrl.uploadedFrom || '',
+      uploadedTo: initPubUrl.uploadedTo || '',
+      sort: initPubUrl.sort || 'newest',
+      layout: 'grid',
+      limit: CFG.PAGE_SIZE || 12
+    },
     ocrDraft: null,
     outwardPrefill: { draftId: '', subject: '', format: 'Letter', interventionId: '', bodyText: '', addresseeText: '', copyToText: '' },
     draftForm: {
@@ -328,6 +378,9 @@
         const parsed = JSON.parse(cached);
         if (parsed && Array.isArray(parsed.documents)) {
           state.publicDocsLive = parsed.documents;
+          state.withdrawnIds = Array.isArray(parsed.withdrawnIds) ? parsed.withdrawnIds : [];
+          state.publicUpdatedAt = parsed.updatedAt || '';
+          state.isOfflineFeed = true;
           if (!state.googleClientId && parsed.googleClientId) {
             state.googleClientId = String(parsed.googleClientId).trim();
           }
@@ -340,6 +393,9 @@
       const data = JSON.parse(await res.text());
       if (data && data.ok && Array.isArray(data.documents)) {
         state.publicDocsLive = data.documents;
+        state.withdrawnIds = Array.isArray(data.withdrawnIds) ? data.withdrawnIds : [];
+        state.publicUpdatedAt = data.updatedAt || new Date().toISOString();
+        state.isOfflineFeed = false;
         if (!CFG.GOOGLE_CLIENT_ID && data.googleClientId) {
           state.googleClientId = String(data.googleClientId).trim();
           if (!$('authModal').hidden && !state.user) renderGoogleSignInState();
@@ -351,7 +407,9 @@
         if (state.view === 'public') renderPublic();
       }
     } catch (err) {
+      state.isOfflineFeed = true;
       if (!state.publicDocsLive) toast('Could not reach server. Showing available offline view.');
+      else if (state.view === 'public') renderPublic();
     }
   }
 
@@ -402,32 +460,74 @@
   function publicDocuments() {
     if (!IS_DEMO) {
       return (state.publicDocsLive || []).map((d) => ({
-        id: d.id, serial: d.serial, title: d.title, office: d.office,
-        format: d.format, intervention: d.intervention,
-        dateIso: d.issueDateIso, dateLabel: d.issueDate || fmtDate(d.issueDateIso),
-        refNo: d.refNo, summary: d.summary, bodyText: d.summary,
-        url: d.viewUrl || '', downloadUrl: d.downloadUrl || ''
+        id: d.id,
+        docNo: d.docNo || '',
+        serial: d.serial,
+        title: d.title,
+        office: d.office,
+        format: d.format || d.category || 'Document',
+        category: d.category || d.format || '',
+        intervention: d.intervention || '',
+        coordinator: d.coordinator || '',
+        dateIso: d.issueDateIso || '',
+        dateLabel: d.issueDate || fmtDate(d.issueDateIso),
+        uploadedDateIso: d.uploadedDateIso || d.issueDateIso || '',
+        refNo: d.refNo || '',
+        summary: d.summary || '',
+        bodyText: d.summary || '',
+        alternateUrl: d.alternateUrl || '',
+        url: d.viewUrl || '',
+        downloadUrl: d.downloadUrl || '',
+        fileName: d.fileName || '',
+        uploaderName: d.uploaderName || '',
+        uploaderEmail: d.uploaderEmail || '',
+        likesCount: Number(d.likesCount) || 0,
+        enclosures: Array.isArray(d.enclosures) ? d.enclosures : [],
+        replies: Array.isArray(d.replies) ? d.replies : [],
+        searchChildNos: d.searchChildNos || ''
       }));
     }
     const items = [];
+    (state.docsList || []).filter((d) => !d.IsDeleted && d.Visibility === 'Public' && d.PubState === 'Published' && (d.RecordKind || 'Document') === 'Document').forEach((d) => {
+      const kids = (state.docsList || []).filter((k) => k.ParentDocId === d.DocId && !k.IsDeleted && k.Visibility === 'Public' && k.PubState === 'Published');
+      items.push({
+        id: d.DocId, docNo: d.DocNo, serial: '#' + d.DocNo, title: d.Subject,
+        office: (officeById(d.OfficeId) || {}).ShortName || d.OfficeId,
+        format: d.Category || 'Document', category: d.Category || '',
+        intervention: intName(d.InterventionId), coordinator: d.CoordinatorName || '',
+        dateIso: d.IssueDate || '', dateLabel: fmtDate(d.IssueDate || d.UploadedAt),
+        uploadedDateIso: String(d.UploadedAt || d.IssueDate || '').slice(0, 10),
+        refNo: d.RefNo || '', summary: d.Description || '', bodyText: d.Description || '',
+        alternateUrl: d.AlternateUrl || '', url: d.FileUrl || '#demo-preview', downloadUrl: '',
+        fileName: d.FileName || '', uploaderName: d.UploadedByName || '', uploaderEmail: d.UploadedByEmail || '',
+        likesCount: Number(d.likesCount) || 0,
+        enclosures: kids.filter((k) => k.RecordKind === 'Enclosure').map((k) => ({ id: k.DocId, docNo: k.DocNo, title: k.Subject, fileName: k.FileName, viewUrl: k.FileUrl || '#demo-preview' })),
+        replies: kids.filter((k) => k.RecordKind === 'Reply').map((k) => ({ id: k.DocId, docNo: k.DocNo, title: k.Subject, fileName: k.FileName, viewUrl: k.FileUrl || '#demo-preview' })),
+        searchChildNos: kids.map((k) => k.DocNo).join(' ')
+      });
+    });
     (state.data.outward || []).filter((o) => o.Visibility === 'Public').forEach((o) => {
       items.push({
-        id: o.DispatchId, serial: o.DispatchNo, title: o.Subject,
+        id: o.DispatchId, docNo: '', serial: o.DispatchNo, title: o.Subject,
         office: (officeById(o.OfficeId) || {}).ShortName || o.OfficeId,
-        format: o.Format, intervention: intName(o.InterventionId),
+        format: o.Format, category: o.Format, intervention: intName(o.InterventionId), coordinator: '',
         dateIso: o.DispatchDate, dateLabel: fmtDate(o.DispatchDate),
+        uploadedDateIso: String(o.CreatedAt || o.DispatchDate || '').slice(0, 10),
         refNo: o.RefNo, summary: o.Summary || o.BodyText, bodyText: o.BodyText,
-        url: o.PdfUrl || '#demo-preview', downloadUrl: ''
+        url: o.PdfUrl || '#demo-preview', downloadUrl: '', alternateUrl: '',
+        enclosures: [], replies: [], searchChildNos: '', likesCount: 0
       });
     });
     (state.data.inward || []).filter((r) => r.Visibility === 'Public').forEach((r) => {
       items.push({
-        id: r.EntryId, serial: r.DiaryNo, title: r.Subject,
+        id: r.EntryId, docNo: '', serial: r.DiaryNo, title: r.Subject,
         office: (officeById(r.OfficeId) || {}).ShortName || r.OfficeId,
-        format: 'Circular', intervention: intName(r.InterventionId),
+        format: 'Circular', category: 'Circulars & Instructions', intervention: intName(r.InterventionId), coordinator: '',
         dateIso: r.LetterDate || r.ReceivedDate, dateLabel: fmtDate(r.LetterDate || r.ReceivedDate),
+        uploadedDateIso: String(r.CreatedAt || r.ReceivedDate || '').slice(0, 10),
         refNo: r.LetterNo, summary: r.Remarks || r.ExtractedText, bodyText: r.ExtractedText,
-        url: r.FileUrl || '#demo-preview', downloadUrl: ''
+        url: r.FileUrl || '#demo-preview', downloadUrl: '', alternateUrl: '',
+        enclosures: [], replies: [], searchChildNos: '', likesCount: 0
       });
     });
     return items.sort((a, b) => String(b.dateIso || '').localeCompare(String(a.dateIso || '')));
@@ -504,10 +604,10 @@
       bnav.style.gridTemplateColumns = '';
       bnav.innerHTML = [
         `<button type="button" class="bnav-btn${state.view === 'desk' ? ' active' : ''}" data-nav="desk">${icon('home')}<span class="bnav-lbl">${esc(N.HOME || 'Home')}</span></button>`,
-        `<button type="button" class="bnav-btn${state.view === 'inward' ? ' active' : ''}" data-nav="inward">${icon('doc')}<span class="bnav-lbl">${esc(N.DOCUMENTS || 'Documents')}</span></button>`,
+        `<button type="button" class="bnav-btn${state.view === 'docs' ? ' active' : ''}" data-nav="docs">${icon('doc')}<span class="bnav-lbl">${esc(N.DOCUMENTS || 'Documents')}</span></button>`,
         `<div class="bnav-fab-wrap"><button type="button" class="bnav-fab" data-open-sheet="1" aria-label="${esc(N.ADD || 'Add')}">${icon('plus', 'lg')}</button></div>`,
         `<button type="button" class="bnav-btn${state.view === 'outward' ? ' active' : ''}" data-nav="outward">${icon('mail')}${lettersCount ? `<span class="bnav-badge">${lettersCount > 99 ? '99+' : lettersCount}</span>` : ''}<span class="bnav-lbl">${esc(N.LETTERS || 'Letters')}</span></button>`,
-        `<button type="button" class="bnav-btn${['more', 'verbal', 'draft', 'search', 'admin', 'public', 'saved'].includes(state.view) ? ' active' : ''}" data-nav="more">${icon('more')}<span class="bnav-lbl">${esc(N.MORE || 'More')}</span></button>`
+        `<button type="button" class="bnav-btn${['more', 'inward', 'verbal', 'draft', 'search', 'admin', 'public', 'saved'].includes(state.view) ? ' active' : ''}" data-nav="more">${icon('more')}<span class="bnav-lbl">${esc(N.MORE || 'More')}</span></button>`
       ].join('');
     } else {
       bnav.classList.add('cols-4');
@@ -542,67 +642,83 @@
   }
 
   /* -------------------- View 1: Public Circulars -------------------- */
-  function renderPublic() {
+  function renderPublic(keepSearchFocus) {
     const all = publicDocuments();
-    const offices = Array.from(new Set(all.map((d) => d.office).filter(Boolean))).sort();
-    const formats = Array.from(new Set(all.map((d) => d.format).filter(Boolean))).sort();
-    const ints = Array.from(new Set(all.map((d) => d.intervention).filter(Boolean))).sort();
     const pf = state.publicFilter;
-    const words = pf.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (DM_DOCS) DM_DOCS.writeFiltersToUrl(pf);
 
-    const filtered = all.filter((d) => {
-      if (pf.office && d.office !== pf.office) return false;
-      if (pf.format && d.format !== pf.format) return false;
-      if (pf.intervention && d.intervention !== pf.intervention) return false;
-      if (words.length) {
-        const hay = [d.serial, d.title, d.office, d.format, d.intervention, d.refNo, d.summary].join(' ').toLowerCase();
-        if (!words.every((w) => hay.includes(w))) return false;
-      }
-      return true;
-    });
+    const catOpts = DM_DOCS ? DM_DOCS.countOptions(all, (d) => d.category || d.format) : [];
+    const intOpts = DM_DOCS ? DM_DOCS.countOptions(all, (d) => d.intervention) : [];
+    const coordOpts = DM_DOCS ? DM_DOCS.countOptions(all, (d) => d.coordinator) : [];
+    const yearOpts = DM_DOCS ? DM_DOCS.countOptions(all, (d) => String(d.dateIso || '').slice(0, 4)).reverse() : [];
+    const filtered = DM_DOCS ? DM_DOCS.filterAndSortPublicDocs(all, pf) : all;
 
     const visible = filtered.slice(0, pf.limit);
-    const hasFilter = !!(pf.q || pf.office || pf.format || pf.intervention);
+    const likedSet = DM_DOCS ? DM_DOCS.getLikedSet() : new Set();
+    const activeChips = [];
+    if (pf.q) activeChips.push({ k: 'q', label: `Search: ${pf.q}` });
+    if (pf.category) activeChips.push({ k: 'category', label: `Category: ${pf.category}` });
+    if (pf.intervention) activeChips.push({ k: 'intervention', label: `Intervention: ${pf.intervention}` });
+    if (pf.coordinator) activeChips.push({ k: 'coordinator', label: `Coordinator: ${pf.coordinator}` });
+    if (pf.year) activeChips.push({ k: 'year', label: `Year: ${pf.year}` });
+    if (pf.uploadedPreset) {
+      const upLabels = { today: 'Today', week: 'This week', month: 'This month', year: 'This year', custom: `${pf.uploadedFrom || '…'} to ${pf.uploadedTo || '…'}` };
+      activeChips.push({ k: 'uploadedPreset', label: `Uploaded on: ${upLabels[pf.uploadedPreset] || pf.uploadedPreset}` });
+    }
+    const hasFilter = activeChips.length > 0;
     const officeCount = (state.data.offices || []).length || 32;
     const intCount = (state.data.interventions || []).length;
 
     const cardsHtml = pf.layout === 'table'
-      ? `<div class="table-wrap"><table><thead><tr><th>No.</th><th>Date</th><th>Subject</th><th>Office</th><th>Format</th><th>Action</th></tr></thead><tbody>
-          ${visible.map((d) => `<tr>
-            <td class="mono"><strong>${esc(d.serial)}</strong></td>
-            <td class="mono small">${esc(d.dateLabel)}</td>
-            <td><a href="#" data-open-pub="${esc(d.id)}" style="font-weight:600;color:var(--ink);text-decoration:none">${esc(d.title)}</a><div class="tiny muted">${esc(d.refNo)}</div></td>
-            <td>${esc(d.office)}</td>
-            <td><span class="badge b-neutral">${esc(d.format)}</span></td>
-            <td><button type="button" class="btn btn-secondary btn-xs" data-open-pub="${esc(d.id)}">Open</button></td>
-          </tr>`).join('')}
+      ? `<div class="table-wrap"><table><thead><tr><th>No.</th><th>Dated</th><th>Subject</th><th>Category</th><th>Coordinator</th><th>Action</th></tr></thead><tbody>
+          ${visible.map((d) => {
+            const isNew = DM_DOCS && DM_DOCS.isNewDoc(d.dateIso, d.uploadedDateIso);
+            return `<tr>
+              <td class="mono"><strong>${esc(d.serial)}</strong></td>
+              <td class="mono small">${esc(d.dateLabel)}</td>
+              <td><a href="#" data-open-pub="${esc(d.id)}" style="font-weight:600;color:var(--ink);text-decoration:none">${esc(d.title)}</a>${isNew ? ' <span class="badge badge-new">New</span>' : ''}<div class="tiny muted">${esc(d.refNo)}</div></td>
+              <td><span class="badge b-neutral">${esc(d.category || d.format)}</span></td>
+              <td class="small">${esc(d.coordinator || '—')}</td>
+              <td><button type="button" class="btn btn-secondary btn-xs" data-open-pub="${esc(d.id)}">Open</button></td>
+            </tr>`;
+          }).join('')}
         </tbody></table></div>`
-      : `<div class="cards-grid">${visible.map((d) => `
+      : `<div class="cards-grid">${visible.map((d) => {
+          const isNew = DM_DOCS && DM_DOCS.isNewDoc(d.dateIso, d.uploadedDateIso);
+          const liked = likedSet.has(String(d.id));
+          return `
           <article class="doc-card">
             <div class="doc-card-top">
-              <span class="serial-stamp">${esc(d.serial)}</span>
-              <span class="badge b-neutral">${esc(d.format)}</span>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                <span class="serial-stamp">${esc(d.serial)}</span>
+                ${isNew ? '<span class="badge badge-new">New</span>' : ''}
+              </div>
+              <span class="badge b-neutral">${esc(d.category || d.format)}</span>
             </div>
             <h3 data-open-pub="${esc(d.id)}">${esc(d.title)}</h3>
             <div class="doc-meta">
-              <span>${esc(d.office)}</span>
-              ${d.dateLabel ? `<span class="mono">${esc(d.dateLabel)}</span>` : ''}
+              ${d.dateLabel ? `<span>Dated <span class="mono">${esc(d.dateLabel)}</span></span>` : ''}
               ${d.refNo ? `<span class="mono">${esc(d.refNo)}</span>` : ''}
+              ${d.intervention ? `<span>${esc(d.intervention)}</span>` : ''}
+              ${d.coordinator ? `<span>${esc(d.coordinator)}</span>` : ''}
             </div>
             ${d.summary ? `<p class="doc-summary">${esc(d.summary)}</p>` : ''}
+            ${(d.enclosures && d.enclosures.length) || (d.replies && d.replies.length) ? `<div class="tiny muted">${d.enclosures.length ? `${d.enclosures.length} enclosure(s)` : ''}${d.enclosures.length && d.replies.length ? ' · ' : ''}${d.replies.length ? `${d.replies.length} action letter(s)` : ''}</div>` : ''}
             <div class="doc-actions">
-              <button type="button" class="btn btn-sm" data-open-pub="${esc(d.id)}">View details</button>
+              <button type="button" class="btn btn-sm" data-open-pub="${esc(d.id)}">View</button>
               <button type="button" class="btn btn-secondary btn-sm btn-saved${isDocSaved(d.id) ? ' saved' : ''}" data-toggle-save="${esc(d.id)}" aria-pressed="${isDocSaved(d.id) ? 'true' : 'false'}">${icon(isDocSaved(d.id) ? 'bookmarkFill' : 'bookmark', 'sm')}<span>${isDocSaved(d.id) ? 'Saved' : 'Save'}</span></button>
-              <button type="button" class="btn btn-secondary btn-sm" data-copy-link="${esc(d.id)}">Copy link</button>
-              <button type="button" class="btn btn-ghost btn-sm" data-wa-share="${esc(d.id)}">WhatsApp</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-smart-share="${esc(d.id)}">Share</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-like-doc="${esc(d.id)}" aria-pressed="${liked ? 'true' : 'false'}">${liked ? '♥' : '♡'} ${Number(d.likesCount) || 0}</button>
             </div>
-          </article>`).join('')}</div>`;
+          </article>`;
+        }).join('')}</div>`;
 
+    const selPos = keepSearchFocus && $('pubQ') ? $('pubQ').selectionStart : null;
     $('mainContent').innerHTML = `
       <section class="masthead">
         <div>
           <h1>Official Circulars &amp; Letters</h1>
-          <p>Samagra Shiksha nodal office at DIET Saru, Chamba, connected with BPO and BEEO offices across 15 education blocks. Search, inspect, copy, or share any published document.</p>
+          <p>Samagra Shiksha nodal office at DIET Saru, Chamba, connected with BPO and BEEO offices across 15 education blocks. Search, open, save, or share any published document.</p>
         </div>
         <div class="metrics-row">
           <div class="metric"><div class="metric-val">${all.length}</div><div class="metric-label">Published items</div></div>
@@ -612,48 +728,100 @@
         </div>
       </section>
 
+      ${state.isOfflineFeed && state.publicUpdatedAt ? `<div class="offline-note">Showing saved offline copy from ${esc(fmtDate(state.publicUpdatedAt))}. Refresh when connected for the latest updates.</div>` : ''}
+
       <div class="filter-bar">
         <div class="filter-row">
           <div class="search-input-wrap">
-            <span class="search-icon" aria-hidden="true">⌕</span>
-            <input id="pubQ" type="search" value="${esc(pf.q)}" placeholder="Search number, subject, office, ref no., or keyword  (press /)" aria-label="Search circulars">
+            <span class="search-icon" aria-hidden="true">${icon('search', 'sm')}</span>
+            <input id="pubQ" type="search" value="${esc(pf.q)}" placeholder="Search words, #12, 4.1, 12-A, ref no., or date" aria-label="Search circulars">
           </div>
-          <select id="pubOffice" class="filter-select" aria-label="Filter by office">
-            <option value="">All offices</option>
-            ${offices.map((o) => `<option value="${esc(o)}"${pf.office === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}
-          </select>
-          <select id="pubFormat" class="filter-select" aria-label="Filter by format">
-            <option value="">All formats</option>
-            ${formats.map((f) => `<option value="${esc(f)}"${pf.format === f ? ' selected' : ''}>${esc(f)}</option>`).join('')}
+          <select id="pubCat" class="filter-select" aria-label="Filter by category">
+            <option value="">All categories</option>
+            ${catOpts.map((o) => `<option value="${esc(o.value)}"${pf.category === o.value ? ' selected' : ''}>${esc(o.value)} (${o.count})</option>`).join('')}
           </select>
           <select id="pubInt" class="filter-select" aria-label="Filter by intervention">
             <option value="">All interventions</option>
-            ${ints.map((x) => `<option value="${esc(x)}"${pf.intervention === x ? ' selected' : ''}>${esc(x)}</option>`).join('')}
+            ${intOpts.map((o) => `<option value="${esc(o.value)}"${pf.intervention === o.value ? ' selected' : ''}>${esc(o.value)} (${o.count})</option>`).join('')}
+          </select>
+          <select id="pubCoord" class="filter-select" aria-label="Filter by coordinator">
+            <option value="">All coordinators</option>
+            ${coordOpts.map((o) => `<option value="${esc(o.value)}"${pf.coordinator === o.value ? ' selected' : ''}>${esc(o.value)} (${o.count})</option>`).join('')}
+          </select>
+          <select id="pubYear" class="filter-select" aria-label="Filter by year of issue">
+            <option value="">All years</option>
+            ${yearOpts.map((o) => `<option value="${esc(o.value)}"${pf.year === o.value ? ' selected' : ''}>${esc(o.value)} (${o.count})</option>`).join('')}
+          </select>
+          <select id="pubUploaded" class="filter-select" aria-label="Uploaded on">
+            <option value="">Uploaded on: Any</option>
+            <option value="today"${pf.uploadedPreset === 'today' ? ' selected' : ''}>Uploaded on: Today</option>
+            <option value="week"${pf.uploadedPreset === 'week' ? ' selected' : ''}>Uploaded on: This week</option>
+            <option value="month"${pf.uploadedPreset === 'month' ? ' selected' : ''}>Uploaded on: This month</option>
+            <option value="year"${pf.uploadedPreset === 'year' ? ' selected' : ''}>Uploaded on: This year</option>
+            <option value="custom"${pf.uploadedPreset === 'custom' ? ' selected' : ''}>Uploaded on: From–To</option>
+          </select>
+          <select id="pubSort" class="filter-select" aria-label="Sort order">
+            <option value="newest"${pf.sort === 'newest' ? ' selected' : ''}>Newest first</option>
+            <option value="oldest"${pf.sort === 'oldest' ? ' selected' : ''}>Oldest first</option>
+            <option value="title"${pf.sort === 'title' ? ' selected' : ''}>Title A–Z</option>
           </select>
           <button type="button" class="btn btn-secondary btn-sm" id="pubLayoutToggle">${pf.layout === 'grid' ? 'Table view' : 'Card view'}</button>
-          ${hasFilter ? '<button type="button" class="btn btn-ghost btn-sm" id="pubReset">Reset</button>' : ''}
         </div>
-        <div class="tiny muted">${filtered.length} document${filtered.length === 1 ? '' : 's'} shown</div>
+        ${pf.uploadedPreset === 'custom' ? `
+          <div class="filter-row" style="margin-top:8px">
+            <label class="small muted">Uploaded from <input id="pubUpFrom" type="date" class="filter-select" value="${esc(pf.uploadedFrom)}"></label>
+            <label class="small muted">to <input id="pubUpTo" type="date" class="filter-select" value="${esc(pf.uploadedTo)}"></label>
+          </div>
+        ` : ''}
+        ${hasFilter ? `
+          <div class="filter-chips">
+            ${activeChips.map((c) => `<span class="active-fchip">${esc(c.label)} <button type="button" data-clear-pf="${esc(c.k)}" aria-label="Remove filter">×</button></span>`).join('')}
+            <button type="button" class="btn btn-ghost btn-xs" id="pubReset">Clear all</button>
+          </div>
+        ` : ''}
+        <div class="tiny muted" style="margin-top:6px">${filtered.length} document${filtered.length === 1 ? '' : 's'} shown</div>
       </div>
 
-      ${visible.length ? cardsHtml : '<div class="empty-state">No published circulars match your filters.</div>'}
+      ${visible.length ? cardsHtml : '<div class="empty-state">No published circulars match your filters. Try clearing a filter or searching by a different word.</div>'}
       ${filtered.length > visible.length ? `<div style="text-align:center;margin-top:16px"><button type="button" class="btn btn-secondary" id="pubLoadMore">Load more (${filtered.length - visible.length} remaining)</button></div>` : ''}
 
       <section class="faq" style="margin-top:28px">
-        <h2 style="font-size:17px;margin:0 0 10px">Quick Guide</h2>
-        <details><summary>How do office staff sign in?<span>+</span></summary><p>Click <strong>Sign in with Google</strong> in the top bar and pick your registered Google account. If you belong to multiple offices (e.g., DPO Chamba and DIET Saru), switch between them using the top-bar dropdown without signing in again.</p></details>
-        <details><summary>How does duplicate register-number blocking work?<span>+</span></summary><p>Each office maintains its own Diary (Inward) and Dispatch (Outward) registers. Manual numbers are checked server-side per <em>(Office + Year)</em> so two clerks can never reuse the same number by mistake.</p></details>
-        <details><summary>Are AI OCR and AI drafts auto-published?<span>+</span></summary><p>Never. AI OCR pre-fills details for a clerk to verify before saving, and every AI-drafted letter in the 6 official manual formats requires explicit human approval before a dispatch number or PDF is finalized.</p></details>
+        <h2 style="font-size:17px;margin:0 0 10px">Help</h2>
+        <details><summary>A document will not open<span>+</span></summary><p>Try tapping <strong>Download</strong> inside the document view, check your internet connection, or switch from an in-app browser (WhatsApp/Facebook) to Chrome.</p></details>
+        <details><summary>How do I share a letter or search view?<span>+</span></summary><p>Tap <strong>Share</strong> on any document to send its direct link via your phone's share sheet or WhatsApp. Your current search and filters stay in the address bar so you can copy and share filtered lists too.</p></details>
+        <details><summary>How do I install DakMitra on my phone?<span>+</span></summary><p>In Chrome on Android, tap the menu (&#8942;) and choose <strong>Add to Home screen</strong> or <strong>Install app</strong>. On iPhone Safari, tap Share and choose <strong>Add to Home Screen</strong>.</p></details>
       </section>
     `;
 
-    $('pubQ').addEventListener('input', (e) => { state.publicFilter.q = e.target.value; renderPublic(); });
-    $('pubOffice').addEventListener('change', (e) => { state.publicFilter.office = e.target.value; renderPublic(); });
-    $('pubFormat').addEventListener('change', (e) => { state.publicFilter.format = e.target.value; renderPublic(); });
+    if (keepSearchFocus && $('pubQ')) {
+      $('pubQ').focus();
+      if (selPos != null) { try { $('pubQ').setSelectionRange(selPos, selPos); } catch (e) {} }
+    }
+    $('pubQ').addEventListener('input', (e) => { state.publicFilter.q = e.target.value; renderPublic(true); });
+    $('pubCat').addEventListener('change', (e) => { state.publicFilter.category = e.target.value; renderPublic(); });
     $('pubInt').addEventListener('change', (e) => { state.publicFilter.intervention = e.target.value; renderPublic(); });
+    $('pubCoord').addEventListener('change', (e) => { state.publicFilter.coordinator = e.target.value; renderPublic(); });
+    $('pubYear').addEventListener('change', (e) => { state.publicFilter.year = e.target.value; renderPublic(); });
+    $('pubUploaded').addEventListener('change', (e) => { state.publicFilter.uploadedPreset = e.target.value; renderPublic(); });
+    $('pubSort').addEventListener('change', (e) => { state.publicFilter.sort = e.target.value; renderPublic(); });
+    if ($('pubUpFrom')) $('pubUpFrom').addEventListener('change', (e) => { state.publicFilter.uploadedFrom = e.target.value; renderPublic(); });
+    if ($('pubUpTo')) $('pubUpTo').addEventListener('change', (e) => { state.publicFilter.uploadedTo = e.target.value; renderPublic(); });
     $('pubLayoutToggle').addEventListener('click', () => { state.publicFilter.layout = pf.layout === 'grid' ? 'table' : 'grid'; renderPublic(); });
-    if ($('pubReset')) $('pubReset').addEventListener('click', () => { state.publicFilter = { q: '', office: '', format: '', intervention: '', layout: pf.layout, limit: CFG.PAGE_SIZE || 12 }; renderPublic(); });
+    if ($('pubReset')) {
+      $('pubReset').addEventListener('click', () => {
+        state.publicFilter = { q: '', office: '', category: '', format: '', intervention: '', coordinator: '', year: '', uploadedPreset: '', uploadedFrom: '', uploadedTo: '', sort: 'newest', layout: pf.layout, limit: CFG.PAGE_SIZE || 12 };
+        renderPublic();
+      });
+    }
     if ($('pubLoadMore')) $('pubLoadMore').addEventListener('click', () => { state.publicFilter.limit += CFG.PAGE_SIZE || 12; renderPublic(); });
+    $('mainContent').querySelectorAll('[data-clear-pf]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const k = btn.dataset.clearPf;
+        state.publicFilter[k] = '';
+        if (k === 'uploadedPreset') { state.publicFilter.uploadedFrom = ''; state.publicFilter.uploadedTo = ''; }
+        renderPublic();
+      });
+    });
   }
 
   /* -------------------- View 2: Today Desk -------------------- */
@@ -2460,23 +2628,105 @@
   }
 
   /* -------------------- Detail Drawer & Auth Modal -------------------- */
+  function smartShareDoc(doc) {
+    if (!doc) return;
+    const url = `${location.origin}${location.pathname}?doc=${encodeURIComponent(doc.id)}`;
+    const text = `${doc.title}\n${doc.serial} · DakMitra`;
+    if (navigator.share) {
+      navigator.share({ title: doc.title, text, url }).catch(() => {});
+      return;
+    }
+    window.open(`https://wa.me/?text=${encodeURIComponent(`${text}\n${url}`)}`, '_blank', 'noopener');
+  }
+
+  async function handleToggleLike(docId) {
+    const key = DM_DOCS ? DM_DOCS.getLikeKey(state.user && state.user.email) : 'anon';
+    if (IS_DEMO) {
+      const target = (state.docsList || []).find((d) => d.DocId === docId);
+      const likedSet = DM_DOCS ? DM_DOCS.getLikedSet() : new Set();
+      const next = !likedSet.has(String(docId));
+      if (DM_DOCS) DM_DOCS.setLikedLocal(docId, next);
+      if (target) target.likesCount = Math.max(0, (Number(target.likesCount) || 0) + (next ? 1 : -1));
+      renderView();
+      return;
+    }
+    try {
+      const res = await apiCall('docs.like', { docId, personKey: key });
+      if (DM_DOCS) DM_DOCS.setLikedLocal(docId, !!res.liked);
+      const liveItem = (state.publicDocsLive || []).find((d) => d.id === docId);
+      if (liveItem) liveItem.likesCount = Number(res.count) || 0;
+      renderView();
+    } catch (err) { toast(err.message); }
+  }
+
   function openPublicDrawer(id) {
     const doc = publicDocuments().find((d) => d.id === id);
-    if (!doc) return;
-    $('drawerTitle').textContent = `${doc.serial} · ${doc.format}`;
+    if (!doc) {
+      const isWithdrawn = (state.withdrawnIds || []).includes(id);
+      $('drawerTitle').textContent = 'Document unavailable';
+      $('drawerBody').innerHTML = `
+        <div class="empty-state">
+          <p style="margin:0 0 12px">${isWithdrawn ? 'This document has been withdrawn or is no longer public.' : 'We could not find this document. It may have been withdrawn or moved.'}</p>
+          <button type="button" class="btn btn-sm" id="closeMissingDocBtn">Browse available documents</button>
+        </div>
+      `;
+      $('drawerBackdrop').hidden = false;
+      const b = $('closeMissingDocBtn');
+      if (b) b.addEventListener('click', () => { $('drawerBackdrop').hidden = true; });
+      return;
+    }
+    const isNew = DM_DOCS && DM_DOCS.isNewDoc(doc.dateIso, doc.uploadedDateIso);
+    const liked = DM_DOCS && DM_DOCS.getLikedSet().has(String(doc.id));
+    $('drawerTitle').textContent = `${doc.serial} · ${doc.category || doc.format}`;
     $('drawerBody').innerHTML = `
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px">
+        <span class="serial-stamp">${esc(doc.serial)}</span>
+        ${isNew ? '<span class="badge badge-new">New</span>' : ''}
+        <span class="badge b-neutral">${esc(doc.category || doc.format)}</span>
+      </div>
       <h3 style="margin:0 0 8px;font-size:18px;line-height:1.3">${esc(doc.title)}</h3>
       <div class="doc-meta" style="margin-bottom:14px">
         <span><strong>Office:</strong> ${esc(doc.office)}</span>
-        <span><strong>Date:</strong> ${esc(doc.dateLabel)}</span>
+        ${doc.dateLabel ? `<span><strong>Dated:</strong> ${esc(doc.dateLabel)}</span>` : ''}
         ${doc.refNo ? `<span><strong>Ref:</strong> <span class="mono">${esc(doc.refNo)}</span></span>` : ''}
         ${doc.intervention ? `<span><strong>Intervention:</strong> ${esc(doc.intervention)}</span>` : ''}
+        ${doc.coordinator ? `<span><strong>Coordinator:</strong> ${esc(doc.coordinator)}</span>` : ''}
       </div>
-      <div class="snippet" style="white-space:pre-wrap;margin-bottom:16px">${esc(doc.bodyText || doc.summary || 'No text preview available.')}</div>
+      <div class="snippet" style="white-space:pre-wrap;margin-bottom:16px">${esc(doc.bodyText || doc.summary || 'No description provided.')}</div>
+
+      ${doc.enclosures && doc.enclosures.length ? `
+        <div style="margin-bottom:14px">
+          <div class="small" style="font-weight:700;margin-bottom:6px">Enclosures (${doc.enclosures.length})</div>
+          <div class="rcp-list">${doc.enclosures.map((en) => `
+            <div class="rcp-row">
+              <span><strong class="mono">${esc(en.docNo)}</strong> · ${esc(en.title || en.fileName)}</span>
+              ${safeUrl(en.viewUrl) ? `<a class="btn btn-secondary btn-xs" href="${esc(safeUrl(en.viewUrl))}" target="_blank" rel="noopener">Open</a>` : ''}
+            </div>
+          `).join('')}</div>
+        </div>
+      ` : ''}
+
+      ${doc.replies && doc.replies.length ? `
+        <div style="margin-bottom:14px">
+          <div class="small" style="font-weight:700;margin-bottom:6px">Public Action History (${doc.replies.length})</div>
+          <div class="rcp-list">${doc.replies.map((rp) => `
+            <div class="rcp-row">
+              <span><strong class="mono">${esc(rp.docNo)}</strong> · ${esc(rp.title || rp.fileName)}</span>
+              ${safeUrl(rp.viewUrl) ? `<a class="btn btn-secondary btn-xs" href="${esc(safeUrl(rp.viewUrl))}" target="_blank" rel="noopener">Open</a>` : ''}
+            </div>
+          `).join('')}</div>
+        </div>
+      ` : ''}
+
+      ${(doc.uploaderName || doc.uploaderEmail) ? `<p class="tiny muted" style="margin:0 0 14px">Uploaded by ${esc(doc.uploaderName)}${doc.uploaderEmail ? ` (${esc(doc.uploaderEmail)})` : ''}${doc.uploadedDateIso ? ` · ${esc(fmtDate(doc.uploadedDateIso))}` : ''}</p>` : ''}
+
       <div style="display:flex;flex-wrap:wrap;gap:8px">
-        <button type="button" class="btn btn-sm" data-copy-link="${esc(doc.id)}">Copy link</button>
-        <button type="button" class="btn btn-secondary btn-sm" data-wa-share="${esc(doc.id)}">Share on WhatsApp</button>
-        ${safeUrl(doc.url) && doc.url !== '#demo-preview' ? `<a class="btn btn-seal btn-sm" href="${esc(safeUrl(doc.url))}" target="_blank" rel="noopener">Open file</a>` : ''}
+        ${safeUrl(doc.url) && doc.url !== '#demo-preview' ? `<a class="btn btn-sm" href="${esc(safeUrl(doc.url))}" target="_blank" rel="noopener">View file</a>` : ''}
+        ${safeUrl(doc.downloadUrl) ? `<a class="btn btn-secondary btn-sm" href="${esc(safeUrl(doc.downloadUrl))}" target="_blank" rel="noopener">Download</a>` : ''}
+        ${safeUrl(doc.alternateUrl) ? `<a class="btn btn-secondary btn-sm" href="${esc(safeUrl(doc.alternateUrl))}" target="_blank" rel="noopener">Alternate link</a>` : ''}
+        <button type="button" class="btn btn-secondary btn-sm" data-smart-share="${esc(doc.id)}">Share</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-copy-link="${esc(doc.id)}">Copy link</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-like-doc="${esc(doc.id)}">${liked ? '♥' : '♡'} ${Number(doc.likesCount) || 0}</button>
       </div>
     `;
     $('drawerBackdrop').hidden = false;
@@ -2644,6 +2894,627 @@
     });
   }
 
+  /* -------------------- View: Documents (Phase 2: Manage + 4-Step Upload Wizard) -------------------- */
+  function userAppRole() {
+    if (state.user && state.user.appRole) return state.user.appRole;
+    const mem = (state.memberships || []).find((m) => m.officeId === state.activeOfficeId);
+    const r = String((mem && mem.role) || '').toLowerCase();
+    if (r === 'admin' || r === 'administrator') return 'Administrator';
+    if (r === 'officer' || r === 'publisher') return 'Publisher';
+    return 'Uploader';
+  }
+
+  async function loadDocumentsList(force) {
+    if (IS_DEMO) { state.docsLoaded = true; return; }
+    if (state.docsLoaded && !force) return;
+    try {
+      const res = await apiCall('docs.list', {});
+      state.docsList = Array.isArray(res.documents) ? res.documents : [];
+      state.docsLoaded = true;
+      if (state.view === 'docs') renderDocuments();
+    } catch (err) {
+      toast(err.message);
+    }
+  }
+
+  function renderDocuments() {
+    const appRole = userAppRole();
+    const canUpload = ['Uploader', 'Publisher', 'Administrator'].includes(appRole);
+    if (!state.docsLoaded && !IS_DEMO) {
+      $('mainContent').innerHTML = `<div class="view-head"><div><h1>Documents</h1><p>Loading office documents…</p></div></div>`;
+      loadDocumentsList(true);
+      return;
+    }
+
+    $('mainContent').innerHTML = `
+      <div class="view-head">
+        <div>
+          <h1>Documents</h1>
+          <p>Permanent numbered archive (#1, #2, #3…), 4-step upload wizard with scan-to-PDF, and Public/Private access control.</p>
+        </div>
+      </div>
+      <div class="subtabs" role="tablist">
+        <button type="button" class="subtab${state.docsTab === 'manage' ? ' active' : ''}" data-docs-tab="manage" role="tab">Manage (${(state.docsList || []).filter((d) => !d.IsDeleted).length})</button>
+        ${canUpload ? `<button type="button" class="subtab${state.docsTab === 'upload' ? ' active' : ''}" data-docs-tab="upload" role="tab">+ Upload</button>` : ''}
+      </div>
+      <div id="docsTabBody"></div>
+    `;
+    $('mainContent').querySelectorAll('[data-docs-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.docsTab = btn.dataset.docsTab;
+        renderDocuments();
+      });
+    });
+
+    if (state.docsTab === 'upload' && canUpload) renderDocsWizard(appRole);
+    else renderDocsManage(appRole);
+  }
+
+  function renderDocsManage(appRole) {
+    const host = $('docsTabBody');
+    const canEdit = appRole === 'Publisher' || appRole === 'Administrator';
+    const canDelete = appRole === 'Administrator';
+    const df = state.docsFilter;
+    const all = (state.docsList || []).filter((d) => !d.IsDeleted && (d.RecordKind || 'Document') === 'Document');
+    const qWords = df.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const filtered = all.filter((d) => {
+      if (df.needsReview && String(d.NeedsReview) !== 'TRUE') return false;
+      if (qWords.length) {
+        const hay = [d.DocNo, d.Subject, d.Category, d.RefNo, d.FileName, d.CoordinatorName, d.interventionName, d.Description].join(' ').toLowerCase();
+        if (!qWords.every((w) => hay.includes(w.replace(/^#/, '')))) return false;
+      }
+      return true;
+    });
+
+    host.innerHTML = `
+      <div class="filter-bar">
+        <div class="filter-row">
+          <div class="search-input-wrap">
+            <span class="search-icon" aria-hidden="true">${icon('search', 'sm')}</span>
+            <input id="dmSearch" type="search" value="${esc(df.q)}" placeholder="Search #number, subject, category, ref no., coordinator…" aria-label="Search documents">
+          </div>
+          <button type="button" class="chip${df.needsReview ? ' active' : ''}" id="dmNeedsReviewBtn">Needs review</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="dmRefreshBtn">Refresh</button>
+        </div>
+        <div class="tiny muted" style="margin-top:6px">${filtered.length} document${filtered.length === 1 ? '' : 's'} shown</div>
+      </div>
+
+      ${filtered.length ? `
+        <div class="doc-row-list">${filtered.map((d) => {
+          const isPub = d.Visibility === 'Public';
+          const isPublished = d.PubState === 'Published';
+          const kids = Array.isArray(d.children) ? d.children : [];
+          return `
+            <div class="doc-row">
+              <div class="doc-row-head">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                  <span class="serial-stamp">#${esc(d.DocNo)}</span>
+                  <span class="badge ${isPub ? 'b-sage' : 'b-amber'}">${esc(d.Visibility)}</span>
+                  <span class="badge ${isPublished ? 'b-info' : 'b-neutral'}">${esc(d.PubState)}</span>
+                  ${String(d.NeedsReview) === 'TRUE' ? '<span class="badge b-danger">Needs review</span>' : ''}
+                </div>
+                <span class="tiny muted mono">${esc(d.IssueDate || String(d.UploadedAt || '').slice(0, 10))}</span>
+              </div>
+              <h3 class="doc-row-title" data-doc-view="${esc(d.DocId)}">${esc(d.Subject)}</h3>
+              <div class="doc-row-meta">
+                <span>${esc(d.Category)}</span>
+                ${d.interventionName ? `<span>${esc(d.interventionName)}</span>` : ''}
+                ${d.CoordinatorName ? `<span>${esc(d.CoordinatorName)}</span>` : ''}
+                ${d.FileName ? `<span class="mono">${esc(d.FileName)}</span>` : ''}
+                ${kids.length ? `<span>${kids.length} linked file(s)</span>` : ''}
+              </div>
+              <div class="doc-row-actions">
+                ${safeUrl(d.FileUrl) ? `<a class="btn btn-secondary btn-xs" href="${esc(safeUrl(d.FileUrl))}" target="_blank" rel="noopener">View</a>` : ''}
+                ${canEdit ? `<button type="button" class="btn btn-secondary btn-xs" data-doc-edit="${esc(d.DocId)}">Edit</button>` : ''}
+                ${canEdit ? `<button type="button" class="btn btn-secondary btn-xs" data-doc-toggle-vis="${esc(d.DocId)}">${isPub ? 'Make Private' : 'Make Public'}</button>` : ''}
+                ${canEdit ? `<button type="button" class="btn btn-secondary btn-xs" data-doc-toggle-pub="${esc(d.DocId)}">${isPublished ? 'Unpublish' : 'Publish'}</button>` : ''}
+                ${isPub && isPublished ? `<button type="button" class="btn btn-ghost btn-xs" data-doc-share="${esc(d.DocId)}">Share</button>` : ''}
+                <button type="button" class="btn btn-ghost btn-xs" data-doc-encl="${esc(d.DocId)}">+ Enclosure</button>
+                ${canDelete ? `<button type="button" class="btn btn-danger-outline btn-xs" data-doc-del="${esc(d.DocId)}">Delete</button>` : ''}
+              </div>
+            </div>
+          `;
+        }).join('')}</div>
+      ` : `<div class="empty-state">No documents yet. Tap <strong>+ Upload</strong> to add your first numbered document.</div>`}
+    `;
+
+    $('dmSearch').addEventListener('input', (e) => {
+      state.docsFilter.q = e.target.value;
+      const pos = e.target.selectionStart;
+      renderDocsManage(appRole);
+      if ($('dmSearch')) { $('dmSearch').focus(); try { $('dmSearch').setSelectionRange(pos, pos); } catch (err) {} }
+    });
+    $('dmNeedsReviewBtn').addEventListener('click', () => { state.docsFilter.needsReview = !state.docsFilter.needsReview; renderDocsManage(appRole); });
+    $('dmRefreshBtn').addEventListener('click', () => loadDocumentsList(true));
+
+    host.querySelectorAll('[data-doc-edit]').forEach((b) => b.addEventListener('click', () => openEditDocDrawer(b.dataset.docEdit)));
+    host.querySelectorAll('[data-doc-encl]').forEach((b) => b.addEventListener('click', () => openAddEnclosureDrawer(b.dataset.docEncl)));
+    host.querySelectorAll('[data-doc-del]').forEach((b) => b.addEventListener('click', () => confirmDeleteDoc(b.dataset.docDel)));
+    host.querySelectorAll('[data-doc-share]').forEach((b) => b.addEventListener('click', () => {
+      const d = all.find((x) => x.DocId === b.dataset.docShare);
+      if (d) smartShareDoc({ id: d.DocId, title: d.Subject, serial: '#' + d.DocNo });
+    }));
+    host.querySelectorAll('[data-doc-toggle-vis]').forEach((b) => b.addEventListener('click', () => {
+      const d = all.find((x) => x.DocId === b.dataset.docToggleVis);
+      if (!d) return;
+      const nextVis = d.Visibility === 'Public' ? 'Private' : 'Public';
+      quickUpdateDoc(b, { docId: d.DocId, visibility: nextVis });
+    }));
+    host.querySelectorAll('[data-doc-toggle-pub]').forEach((b) => b.addEventListener('click', () => {
+      const d = all.find((x) => x.DocId === b.dataset.docTogglePub);
+      if (!d) return;
+      const nextState = d.PubState === 'Published' ? 'Draft' : 'Published';
+      quickUpdateDoc(b, { docId: d.DocId, pubState: nextState });
+    }));
+  }
+
+  function quickUpdateDoc(btn, payload) {
+    withBusy(btn, async () => {
+      try {
+        if (IS_DEMO) {
+          const d = state.docsList.find((x) => x.DocId === payload.docId);
+          if (d) {
+            if (payload.visibility) d.Visibility = payload.visibility;
+            if (payload.pubState) d.PubState = payload.pubState;
+            toast(`Updated #${d.DocNo} (${d.Visibility} · ${d.PubState}).`);
+          }
+        } else {
+          const res = await apiCall('docs.update', payload);
+          toast(res.message || 'Document updated.');
+          await loadDocumentsList(true);
+          loadPublicFeedLive();
+        }
+        renderDocuments();
+      } catch (err) { toast(err.message); }
+    });
+  }
+
+  function saveWizStateToLocal() {
+    if (!DM_DOCS) return;
+    const w = state.wizard;
+    DM_DOCS.saveWizardDraft({
+      step: w.step, subject: w.subject, fileName: w.fileName, category: w.category,
+      otherCategory: w.otherCategory, refNo: w.refNo, issueDate: w.issueDate,
+      addressedTo: w.addressedTo, sender: w.sender, interventionId: w.interventionId,
+      coordinatorEmail: w.coordinatorEmail, coordinatorName: w.coordinatorName,
+      description: w.description, alternateUrl: w.alternateUrl, visibility: w.visibility,
+      pubState: w.pubState, visibleFrom: w.visibleFrom, visibleUntil: w.visibleUntil,
+      allowedGroups: w.allowedGroups, notifyCoordinator: w.notifyCoordinator, askDiaryClerk: w.askDiaryClerk
+    });
+  }
+
+  function resetWizard() {
+    state.wizard = {
+      step: 1, file: null, scanPages: [], enclosures: [], subject: '', fileName: '',
+      category: '', otherCategory: '', refNo: '', issueDate: '', addressedTo: '', sender: '',
+      interventionId: '', coordinatorEmail: '', coordinatorName: '', description: '',
+      alternateUrl: '', visibility: 'Private', pubState: 'Draft', visibleFrom: '',
+      visibleUntil: '', allowedGroups: [], notifyCoordinator: true, askDiaryClerk: true,
+      dismissedDraft: true
+    };
+    if (DM_DOCS) DM_DOCS.clearWizardDraft();
+  }
+
+  function renderDocsWizard(appRole) {
+    const host = $('docsTabBody');
+    const w = state.wizard;
+    const isUploader = appRole === 'Uploader';
+    const categories = (state.data.categories || []).map((c) => c.Name).filter(Boolean);
+    const catList = categories.length ? categories : ['Office Orders', 'Government Letters', 'Departmental Circulars', 'Notifications', 'Training and Workshops', 'Academic Resources', 'School Education', 'DIKSHA / Digital Education', 'Research and Reports', 'Meetings and Proceedings', 'Financial and Administrative Documents', 'Miscellaneous'];
+    const ints = (state.data.interventions || []).filter((i) => i.OfficeId === state.activeOfficeId || !i.OfficeId);
+    const savedDraft = (!w.dismissedDraft && !w.subject && DM_DOCS) ? DM_DOCS.loadWizardDraft() : null;
+    const stepLabels = ['File', 'Details', 'Who can see it', 'Send'];
+
+    let bodyHtml = '';
+    if (w.step === 1) {
+      bodyHtml = `
+        <div class="dropzone" id="wizDropzone">
+          <div>${icon('upload', 'lg')}</div>
+          <p style="margin:8px 0 4px;font-weight:600">${w.file ? `Selected: ${esc(w.file.name)} (${DM_DOCS ? DM_DOCS.fmtBytes(w.file.size) : w.file.size})` : 'Drop a file here, pick a file, or scan pages'}</p>
+          <p class="tiny muted" style="margin:0">PDF, Office, ODT/ODS/ODP, JPG/PNG/GIF/WebP, ZIP, MP3/WAV · Max 10 MB · No video</p>
+          <div class="dropzone-actions">
+            <label class="btn btn-sm" for="wizFileInput">${icon('paperclip', 'sm')} Choose file</label>
+            <input id="wizFileInput" type="file" hidden accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.rtf,.odt,.ods,.odp,.jpg,.jpeg,.png,.gif,.webp,.zip,.mp3,.wav">
+            <label class="btn btn-secondary btn-sm" for="wizScanInput">${icon('camera', 'sm')} Scan pages (camera)</label>
+            <input id="wizScanInput" type="file" accept="image/*" capture="environment" multiple hidden>
+          </div>
+          ${w.file ? `<div style="margin-top:10px"><button type="button" class="btn btn-ghost btn-xs" id="wizClearFileBtn">Remove file</button></div>` : ''}
+        </div>
+        ${w.scanPages.length ? `
+          <div style="margin-top:14px">
+            <div class="small" style="font-weight:700;margin-bottom:4px">Scanned pages (${w.scanPages.length}) — reorder or remove, then join into one A4 PDF</div>
+            <div class="scan-pages-list">${w.scanPages.map((p, idx) => `
+              <div class="scan-page-chip">
+                <span>${idx + 1}. ${esc(p.name.slice(0, 18))}</span>
+                ${idx > 0 ? `<button type="button" data-sp-move="${idx}|-1" aria-label="Move left">‹</button>` : ''}
+                ${idx < w.scanPages.length - 1 ? `<button type="button" data-sp-move="${idx}|1" aria-label="Move right">›</button>` : ''}
+                <button type="button" data-sp-del="${idx}" aria-label="Remove page">×</button>
+              </div>
+            `).join('')}</div>
+            <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+              <button type="button" class="btn btn-seal btn-sm" id="wizBuildPdfBtn">Join ${w.scanPages.length} page(s) into 1 A4 PDF</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="wizClearScansBtn">Clear pages</button>
+            </div>
+          </div>
+        ` : ''}
+        <div style="display:flex;justify-content:flex-end;margin-top:16px">
+          <button type="button" class="btn" id="wizNext1Btn">Next: Details →</button>
+        </div>
+      `;
+    } else if (w.step === 2) {
+      bodyHtml = `
+        <div class="form-grid">
+          <div class="field form-full"><label for="wzSubject">Subject *</label><input id="wzSubject" maxlength="500" value="${esc(w.subject)}" placeholder="Exact subject line in English or Hindi"></div>
+          <div class="field"><label for="wzFileName">File name (keeps extension)</label><input id="wzFileName" maxlength="80" value="${esc(w.fileName)}" placeholder="e.g. Scholarship-Order-2026.pdf"></div>
+          <div class="field"><label for="wzCategory">Category *</label>
+            <select id="wzCategory">
+              <option value="">Choose category…</option>
+              ${catList.map((c) => `<option value="${esc(c)}"${w.category === c ? ' selected' : ''}>${esc(c)}</option>`).join('')}
+              <option value="__OTHER__"${w.category === '__OTHER__' ? ' selected' : ''}>Other (request new category)</option>
+            </select>
+          </div>
+          ${w.category === '__OTHER__' ? `<div class="field form-full"><label for="wzOtherCat">Requested category name *</label><input id="wzOtherCat" value="${esc(w.otherCategory)}" placeholder="Document will be filed under Miscellaneous until an Administrator approves"></div>` : ''}
+          <div class="field"><label for="wzRef">Reference number</label><input id="wzRef" class="mono" maxlength="100" value="${esc(w.refNo)}"></div>
+          <div class="field"><label for="wzDate">Issue date</label><input id="wzDate" type="date" value="${esc(w.issueDate)}"></div>
+          <div class="field"><label for="wzTo">Addressed to</label><input id="wzTo" maxlength="300" value="${esc(w.addressedTo)}"></div>
+          <div class="field"><label for="wzSender">Sender</label><input id="wzSender" maxlength="300" value="${esc(w.sender)}"></div>
+          <div class="field"><label for="wzInt">Intervention</label>
+            <select id="wzInt">
+              <option value="">General (no intervention)</option>
+              ${ints.map((i) => `<option value="${esc(i.InterventionId)}"${w.interventionId === i.InterventionId ? ' selected' : ''}>${esc(i.Name)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field"><label for="wzCoordName">Coordinator</label><input id="wzCoordName" value="${esc(w.coordinatorName)}" placeholder="Auto-filled from intervention"></div>
+          <div class="field form-full"><label for="wzDesc">Description</label><textarea id="wzDesc" maxlength="1500" placeholder="Short summary (1–2 sentences)">${esc(w.description)}</textarea></div>
+          <div class="field form-full"><label for="wzAlt">Alternate link (optional https://)</label><input id="wzAlt" type="url" value="${esc(w.alternateUrl)}" placeholder="https://..."></div>
+          <div class="field form-full"><label for="wzEncls">Enclosures (optional, multiple files)</label><input id="wzEncls" type="file" multiple><div class="tiny muted">${w.enclosures.length ? `${w.enclosures.length} enclosure(s) attached` : 'Stored as 12-A, 12-B… under this document.'}</div></div>
+        </div>
+        <div style="display:flex;justify-content:space-between;margin-top:16px;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn btn-secondary" id="wizBack2Btn">← Back</button>
+          <button type="button" class="btn" id="wizNext2Btn">Next: Who can see it →</button>
+        </div>
+      `;
+    } else if (w.step === 3) {
+      const groups = DM_DOCS ? DM_DOCS.GROUPS : ['Staff', 'DEOs', 'BPOs', 'BEEOs', 'GSSS', 'GHS', 'GMS', 'GPS', 'Concerned Coordinator'];
+      bodyHtml = `
+        ${isUploader ? `<div class="offline-note">As an <strong>Uploader</strong>, your uploads are always saved as <strong>Private + Draft</strong>. A Publisher or Administrator can review and publish them.</div>` : ''}
+        <div class="form-grid">
+          <div class="field"><label for="wzVis">Visibility</label>
+            <select id="wzVis"${isUploader ? ' disabled' : ''}>
+              <option value="Private"${(isUploader ? 'Private' : w.visibility) === 'Private' ? ' selected' : ''}>Private</option>
+              <option value="Public"${(!isUploader && w.visibility === 'Public') ? ' selected' : ''}>Public</option>
+            </select>
+          </div>
+          <div class="field"><label for="wzState">Publication state</label>
+            <select id="wzState"${isUploader ? ' disabled' : ''}>
+              <option value="Draft"${(isUploader ? 'Draft' : w.pubState) === 'Draft' ? ' selected' : ''}>Draft</option>
+              <option value="Published"${(!isUploader && w.pubState === 'Published') ? ' selected' : ''}>Published</option>
+            </select>
+          </div>
+          <div class="field"><label for="wzFrom">Visible from (IST)</label><input id="wzFrom" type="date" value="${esc(w.visibleFrom)}"></div>
+          <div class="field"><label for="wzUntil">Visible until (IST)</label><input id="wzUntil" type="date" value="${esc(w.visibleUntil)}"></div>
+          <div class="field form-full">
+            <label>Who may open it (for Private documents — nothing ticked means Staff)</label>
+            <div class="group-checks">${groups.map((g) => `<label class="group-chk"><input type="checkbox" data-wz-grp="${esc(g)}"${w.allowedGroups.includes(g) ? ' checked' : ''}> ${esc(g)}</label>`).join('')}</div>
+          </div>
+        </div>
+        <div style="display:flex;justify-content:space-between;margin-top:16px;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn btn-secondary" id="wizBack3Btn">← Back</button>
+          <button type="button" class="btn" id="wizNext3Btn">Next: Send →</button>
+        </div>
+      `;
+    } else {
+      bodyHtml = `
+        <div class="snippet" style="margin-bottom:14px">
+          <div><strong>File:</strong> ${esc(w.file ? w.file.name : '(not selected)')}</div>
+          <div><strong>Subject:</strong> ${esc(w.subject || '(missing)')}</div>
+          <div><strong>Category:</strong> ${esc(w.category === '__OTHER__' ? `Miscellaneous (request: ${w.otherCategory})` : (w.category || '(missing)'))}</div>
+          <div><strong>Access:</strong> ${esc(isUploader ? 'Private · Draft' : `${w.visibility} · ${w.pubState}`)}</div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:16px">
+          <label class="group-chk"><input type="checkbox" id="wzNotifyCoord"${w.notifyCoordinator ? ' checked' : ''}> Tell the coordinator by email${w.coordinatorName ? ` (${esc(w.coordinatorName)})` : ''}</label>
+          <label class="group-chk"><input type="checkbox" id="wzAskDiary"${w.askDiaryClerk ? ' checked' : ''}> Ask the Diary Clerk for a diary number</label>
+        </div>
+        <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn btn-secondary" id="wizBack4Btn">← Back</button>
+          <button type="button" class="btn btn-sage" id="wizSubmitBtn">${icon('upload', 'sm')} Upload Document</button>
+        </div>
+      `;
+    }
+
+    host.innerHTML = `
+      ${savedDraft ? `
+        <div class="draft-restore-bar">
+          <span>You have an unfinished upload draft (${esc(savedDraft.data.subject || 'untitled')}). Attached files are not saved.</span>
+          <div style="display:flex;gap:6px">
+            <button type="button" class="btn btn-sm" id="wizRestoreBtn">Restore</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="wizDiscardBtn">Discard</button>
+          </div>
+        </div>
+      ` : ''}
+      <section class="panel">
+        <div class="wizard-steps">${stepLabels.map((lbl, i) => {
+          const num = i + 1;
+          const cls = w.step === num ? ' active' : (w.step > num ? ' done' : '');
+          return `<div class="wiz-step${cls}" data-wiz-jump="${num}"><span class="wiz-num">${num}</span><span>${esc(lbl)}</span></div>`;
+        }).join('')}</div>
+        ${bodyHtml}
+      </section>
+    `;
+
+    if ($('wizRestoreBtn')) $('wizRestoreBtn').addEventListener('click', () => { Object.assign(state.wizard, savedDraft.data, { dismissedDraft: true }); renderDocsWizard(appRole); });
+    if ($('wizDiscardBtn')) $('wizDiscardBtn').addEventListener('click', () => { DM_DOCS.clearWizardDraft(); state.wizard.dismissedDraft = true; renderDocsWizard(appRole); });
+    host.querySelectorAll('[data-wiz-jump]').forEach((el) => el.addEventListener('click', () => { state.wizard.step = Number(el.dataset.wizJump); renderDocsWizard(appRole); }));
+
+    if (w.step === 1) {
+      const handleMainFile = (f) => {
+        const err = DM_DOCS ? DM_DOCS.validateClientFile(f) : '';
+        if (err) { toast(err); return; }
+        w.file = f;
+        if (!w.fileName) w.fileName = f.name;
+        renderDocsWizard(appRole);
+      };
+      const dz = $('wizDropzone');
+      dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('dragover'); });
+      dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
+      dz.addEventListener('drop', (e) => {
+        e.preventDefault(); dz.classList.remove('dragover');
+        const files = Array.from(e.dataTransfer.files || []);
+        if (files.length > 1 && files.every((f) => /^image\//i.test(f.type))) {
+          w.scanPages = w.scanPages.concat(files);
+          toast(`Added ${files.length} images. Tap "Join into 1 A4 PDF" to combine them.`);
+          renderDocsWizard(appRole);
+        } else if (files[0]) handleMainFile(files[0]);
+      });
+      $('wizFileInput').addEventListener('change', (e) => { if (e.target.files[0]) handleMainFile(e.target.files[0]); });
+      $('wizScanInput').addEventListener('change', (e) => {
+        const imgs = Array.from(e.target.files || []).filter((f) => /^image\//i.test(f.type));
+        if (imgs.length) {
+          w.scanPages = w.scanPages.concat(imgs);
+          renderDocsWizard(appRole);
+        }
+      });
+      if ($('wizClearFileBtn')) $('wizClearFileBtn').addEventListener('click', () => { w.file = null; renderDocsWizard(appRole); });
+      if ($('wizClearScansBtn')) $('wizClearScansBtn').addEventListener('click', () => { w.scanPages = []; renderDocsWizard(appRole); });
+      host.querySelectorAll('[data-sp-del]').forEach((b) => b.addEventListener('click', () => { w.scanPages.splice(Number(b.dataset.spDel), 1); renderDocsWizard(appRole); }));
+      host.querySelectorAll('[data-sp-move]').forEach((b) => b.addEventListener('click', () => {
+        const [idx, dir] = b.dataset.spMove.split('|').map(Number);
+        const swap = idx + dir;
+        if (swap >= 0 && swap < w.scanPages.length) {
+          const tmp = w.scanPages[idx]; w.scanPages[idx] = w.scanPages[swap]; w.scanPages[swap] = tmp;
+          renderDocsWizard(appRole);
+        }
+      }));
+      if ($('wizBuildPdfBtn')) {
+        $('wizBuildPdfBtn').addEventListener('click', () => withBusy($('wizBuildPdfBtn'), async () => {
+          try {
+            const pdfFile = await DM_DOCS.combineImagesToPdf(w.scanPages, (w.subject ? w.subject.slice(0, 40).replace(/[^\w-]+/g, '_') : 'scan') + '.pdf');
+            w.file = pdfFile; w.fileName = pdfFile.name; w.scanPages = [];
+            toast(`Combined into A4 PDF (${DM_DOCS.fmtBytes(pdfFile.size)}).`);
+            renderDocsWizard(appRole);
+          } catch (err) { toast(err.message); }
+        }));
+      }
+      $('wizNext1Btn').addEventListener('click', () => {
+        if (!w.file) { toast('Choose a file or scan pages first.'); return; }
+        w.step = 2; renderDocsWizard(appRole);
+      });
+    } else if (w.step === 2) {
+      const bind = (id, key) => {
+        const el = $(id); if (!el) return;
+        el.addEventListener('input', () => { w[key] = el.value; saveWizStateToLocal(); });
+      };
+      bind('wzSubject', 'subject'); bind('wzFileName', 'fileName'); bind('wzOtherCat', 'otherCategory');
+      bind('wzRef', 'refNo'); bind('wzDate', 'issueDate'); bind('wzTo', 'addressedTo');
+      bind('wzSender', 'sender'); bind('wzCoordName', 'coordinatorName'); bind('wzDesc', 'description'); bind('wzAlt', 'alternateUrl');
+      $('wzCategory').addEventListener('change', (e) => { w.category = e.target.value; saveWizStateToLocal(); renderDocsWizard(appRole); });
+      $('wzInt').addEventListener('change', (e) => {
+        w.interventionId = e.target.value;
+        const found = ints.find((x) => x.InterventionId === w.interventionId);
+        if (found) { w.coordinatorEmail = found.CoordinatorEmail || ''; w.coordinatorName = found.CoordinatorName || ''; }
+        saveWizStateToLocal(); renderDocsWizard(appRole);
+      });
+      $('wzEncls').addEventListener('change', (e) => { w.enclosures = Array.from(e.target.files || []).slice(0, 10); renderDocsWizard(appRole); });
+      $('wizBack2Btn').addEventListener('click', () => { w.step = 1; renderDocsWizard(appRole); });
+      $('wizNext2Btn').addEventListener('click', () => {
+        if (!w.subject.trim()) { toast('Subject is required.'); return; }
+        if (!w.category || (w.category === '__OTHER__' && !w.otherCategory.trim())) { toast('Category is required.'); return; }
+        w.step = 3; saveWizStateToLocal(); renderDocsWizard(appRole);
+      });
+    } else if (w.step === 3) {
+      if ($('wzVis')) $('wzVis').addEventListener('change', (e) => { w.visibility = e.target.value; saveWizStateToLocal(); });
+      if ($('wzState')) $('wzState').addEventListener('change', (e) => { w.pubState = e.target.value; saveWizStateToLocal(); });
+      $('wzFrom').addEventListener('change', (e) => { w.visibleFrom = e.target.value; saveWizStateToLocal(); });
+      $('wzUntil').addEventListener('change', (e) => { w.visibleUntil = e.target.value; saveWizStateToLocal(); });
+      host.querySelectorAll('[data-wz-grp]').forEach((chk) => chk.addEventListener('change', () => {
+        const g = chk.dataset.wzGrp;
+        if (chk.checked && !w.allowedGroups.includes(g)) w.allowedGroups.push(g);
+        else if (!chk.checked) w.allowedGroups = w.allowedGroups.filter((x) => x !== g);
+        saveWizStateToLocal();
+      }));
+      $('wizBack3Btn').addEventListener('click', () => { w.step = 2; renderDocsWizard(appRole); });
+      $('wizNext3Btn').addEventListener('click', () => { w.step = 4; saveWizStateToLocal(); renderDocsWizard(appRole); });
+    } else {
+      $('wzNotifyCoord').addEventListener('change', (e) => { w.notifyCoordinator = e.target.checked; saveWizStateToLocal(); });
+      $('wzAskDiary').addEventListener('change', (e) => { w.askDiaryClerk = e.target.checked; saveWizStateToLocal(); });
+      $('wizBack4Btn').addEventListener('click', () => { w.step = 3; renderDocsWizard(appRole); });
+      $('wizSubmitBtn').addEventListener('click', () => withBusy($('wizSubmitBtn'), async () => {
+        if (!w.file || !w.subject.trim()) { toast('File and Subject are required.'); return; }
+        try {
+          if (IS_DEMO) {
+            const nextNo = String((state.docsList.length || 0) + 1);
+            state.docsList.unshift({
+              DocId: 'demo-doc-' + Date.now(), DocNo: nextNo, RecordKind: 'Document',
+              OfficeId: state.activeOfficeId, Subject: w.subject.trim(), FileName: w.fileName || w.file.name,
+              Category: w.category === '__OTHER__' ? 'Miscellaneous' : w.category,
+              RefNo: w.refNo, IssueDate: w.issueDate || todayIso(), AddressedTo: w.addressedTo, Sender: w.sender,
+              InterventionId: w.interventionId, CoordinatorEmail: w.coordinatorEmail, CoordinatorName: w.coordinatorName,
+              Description: w.description, Visibility: isUploader ? 'Private' : w.visibility,
+              PubState: isUploader ? 'Draft' : w.pubState, FileUrl: '#demo-preview',
+              UploadedByName: state.user.fullName, UploadedByEmail: state.user.email, UploadedAt: new Date().toISOString(),
+              IsDeleted: false, likesCount: 0, children: []
+            });
+            resetWizard();
+            state.docsTab = 'manage';
+            toast(`Uploaded Document #${nextNo} (Demo).`);
+            renderDocuments();
+            return;
+          }
+          const mainB64 = await readFileAsBase64(w.file);
+          const encsB64 = [];
+          for (const ef of w.enclosures) encsB64.push(await readFileAsBase64(ef));
+          const res = await apiCall('docs.upload', {
+            file: mainB64,
+            enclosures: encsB64,
+            fileName: w.fileName,
+            subject: w.subject,
+            category: w.category === '__OTHER__' ? '' : w.category,
+            otherCategory: w.category === '__OTHER__' ? w.otherCategory : '',
+            refNo: w.refNo,
+            issueDate: w.issueDate,
+            addressedTo: w.addressedTo,
+            sender: w.sender,
+            interventionId: w.interventionId,
+            coordinatorEmail: w.coordinatorEmail,
+            coordinatorName: w.coordinatorName,
+            description: w.description,
+            alternateUrl: w.alternateUrl,
+            visibility: w.visibility,
+            pubState: w.pubState,
+            visibleFrom: w.visibleFrom,
+            visibleUntil: w.visibleUntil,
+            allowedGroups: w.allowedGroups,
+            notifyCoordinator: w.notifyCoordinator,
+            askDiaryClerk: w.askDiaryClerk
+          });
+          resetWizard();
+          state.docsTab = 'manage';
+          toast(res.message || 'Document uploaded.');
+          await loadDocumentsList(true);
+          loadPublicFeedLive();
+        } catch (err) { toast(err.message); }
+      }));
+    }
+  }
+
+  function openEditDocDrawer(docId) {
+    const d = (state.docsList || []).find((x) => x.DocId === docId);
+    if (!d) return;
+    $('drawerTitle').textContent = `Edit #${d.DocNo}`;
+    $('drawerBody').innerHTML = `
+      <form id="editDocForm" class="form-grid">
+        <div class="field form-full"><label for="edSubj">Subject *</label><input id="edSubj" required value="${esc(d.Subject)}"></div>
+        <div class="field"><label for="edFile">File name</label><input id="edFile" value="${esc(d.FileName || '')}"></div>
+        <div class="field"><label for="edCat">Category</label><input id="edCat" value="${esc(d.Category || '')}"></div>
+        <div class="field"><label for="edRef">Ref. No.</label><input id="edRef" value="${esc(d.RefNo || '')}"></div>
+        <div class="field"><label for="edDate">Issue date</label><input id="edDate" type="date" value="${esc(d.IssueDate || '')}"></div>
+        <div class="field"><label for="edFrom">Visible from (IST)</label><input id="edFrom" type="date" value="${esc(d.VisibleFrom || '')}"></div>
+        <div class="field"><label for="edUntil">Visible until (IST)</label><input id="edUntil" type="date" value="${esc(d.VisibleUntil || '')}"></div>
+        <div class="field form-full"><label for="edAlt">Alternate link (https://)</label><input id="edAlt" type="url" value="${esc(d.AlternateUrl || '')}"></div>
+        <div class="field form-full"><label for="edDesc">Description</label><textarea id="edDesc">${esc(d.Description || '')}</textarea></div>
+        <div class="form-full" style="display:flex;justify-content:flex-end;gap:8px">
+          <button type="button" class="btn btn-secondary btn-sm" id="edCancelBtn">Cancel</button>
+          <button type="submit" class="btn btn-sm" id="edSaveBtn">Save changes</button>
+        </div>
+      </form>
+    `;
+    $('drawerBackdrop').hidden = false;
+    $('edCancelBtn').addEventListener('click', () => { $('drawerBackdrop').hidden = true; });
+    $('editDocForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      withBusy($('edSaveBtn'), async () => {
+        try {
+          const patch = {
+            docId,
+            subject: $('edSubj').value.trim(),
+            fileName: $('edFile').value.trim(),
+            category: $('edCat').value.trim(),
+            refNo: $('edRef').value.trim(),
+            issueDate: $('edDate').value,
+            visibleFrom: $('edFrom').value,
+            visibleUntil: $('edUntil').value,
+            alternateUrl: $('edAlt').value.trim(),
+            description: $('edDesc').value.trim()
+          };
+          if (IS_DEMO) {
+            Object.assign(d, { Subject: patch.subject, FileName: patch.fileName, Category: patch.category, RefNo: patch.refNo, IssueDate: patch.issueDate, VisibleFrom: patch.visibleFrom, VisibleUntil: patch.visibleUntil, AlternateUrl: patch.alternateUrl, Description: patch.description });
+            toast(`Updated #${d.DocNo}.`);
+          } else {
+            const res = await apiCall('docs.update', patch);
+            toast(res.message || 'Saved changes.');
+            await loadDocumentsList(true);
+            loadPublicFeedLive();
+          }
+          $('drawerBackdrop').hidden = true;
+          renderDocuments();
+        } catch (err) { toast(err.message); }
+      });
+    });
+  }
+
+  function openAddEnclosureDrawer(parentDocId) {
+    const d = (state.docsList || []).find((x) => x.DocId === parentDocId);
+    if (!d) return;
+    $('drawerTitle').textContent = `Add Enclosure · #${d.DocNo}`;
+    $('drawerBody').innerHTML = `
+      <form id="addEncForm" class="form-grid">
+        <div class="field form-full"><label for="aeFile">Enclosure file *</label><input id="aeFile" type="file" required></div>
+        <div class="field form-full"><label for="aeTitle">Label / description</label><input id="aeTitle" placeholder="Optional title"></div>
+        <div class="form-full" style="display:flex;justify-content:flex-end;gap:8px">
+          <button type="button" class="btn btn-secondary btn-sm" id="aeCancelBtn">Cancel</button>
+          <button type="submit" class="btn btn-sm" id="aeSaveBtn">Upload enclosure</button>
+        </div>
+      </form>
+    `;
+    $('drawerBackdrop').hidden = false;
+    $('aeCancelBtn').addEventListener('click', () => { $('drawerBackdrop').hidden = true; });
+    $('addEncForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const f = $('aeFile').files && $('aeFile').files[0];
+      const err = DM_DOCS ? DM_DOCS.validateClientFile(f) : '';
+      if (err) { toast(err); return; }
+      withBusy($('aeSaveBtn'), async () => {
+        try {
+          if (IS_DEMO) {
+            toast(`Added enclosure to #${d.DocNo} (Demo).`);
+          } else {
+            const res = await apiCall('docs.addEnclosure', { parentDocId, subject: $('aeTitle').value.trim(), file: await readFileAsBase64(f) });
+            toast(res.message || 'Enclosure added.');
+            await loadDocumentsList(true);
+            loadPublicFeedLive();
+          }
+          $('drawerBackdrop').hidden = true;
+          renderDocuments();
+        } catch (err2) { toast(err2.message); }
+      });
+    });
+  }
+
+  async function confirmDeleteDoc(docId) {
+    try {
+      let info = { docNo: '?', subject: 'Document', totalCount: 1, replyCount: 0, enclosureCount: 0 };
+      if (!IS_DEMO) {
+        info = await apiCall('docs.delete', { docId, previewOnly: true });
+      } else {
+        const d = state.docsList.find((x) => x.DocId === docId);
+        if (d) info = { docNo: d.DocNo, subject: d.Subject, totalCount: 1, replyCount: 0, enclosureCount: 0 };
+      }
+      const msg = `Delete #${info.docNo} "${info.subject}"?\n\nThis will move ${info.totalCount} item(s) to the Drive bin (${info.replyCount} action letter(s), ${info.enclosureCount} enclosure(s)).\n\nNumber #${info.docNo} will never be reused.`;
+      if (!window.confirm(msg)) return;
+      if (IS_DEMO) {
+        const d = state.docsList.find((x) => x.DocId === docId);
+        if (d) d.IsDeleted = true;
+        toast(`Deleted #${info.docNo} (Demo).`);
+      } else {
+        const res = await apiCall('docs.delete', { docId });
+        toast(res.message || 'Deleted document.');
+        await loadDocumentsList(true);
+        loadPublicFeedLive();
+      }
+      renderDocuments();
+    } catch (err) { toast(err.message); }
+  }
+
   /* -------------------- View: Saved (Device-Only Favourites) -------------------- */
   function renderSaved() {
     const ids = getSavedIds();
@@ -2800,6 +3671,7 @@
       return;
     }
     else if (state.view === 'desk') renderDesk();
+    else if (state.view === 'docs') renderDocuments();
     else if (state.view === 'inward') renderInward();
     else if (state.view === 'outward') renderOutward();
     else if (state.view === 'verbal') renderVerbal();
@@ -2829,12 +3701,30 @@
     if (sheetAct) {
       const act = sheetAct.dataset.sheetAction;
       closeActionSheet();
-      if (act === 'upload') navigateTo('inward');
-      else if (act === 'scan') {
-        navigateTo('inward');
-        setTimeout(() => { const f = $('inwFile'); if (f) f.click(); }, 120);
+      if (act === 'upload') {
+        state.docsTab = 'upload';
+        state.wizard.step = 1;
+        navigateTo('docs');
+      } else if (act === 'scan') {
+        state.docsTab = 'upload';
+        state.wizard.step = 1;
+        navigateTo('docs');
+        setTimeout(() => { const f = $('wizScanInput'); if (f) f.click(); }, 150);
       } else if (act === 'letter') navigateTo('draft');
       else if (act === 'send') navigateTo('outward');
+      return;
+    }
+
+    const shareBtn = e.target.closest('[data-smart-share]');
+    if (shareBtn) {
+      const doc = publicDocuments().find((d) => d.id === shareBtn.dataset.smartShare);
+      smartShareDoc(doc);
+      return;
+    }
+
+    const likeBtn = e.target.closest('[data-like-doc]');
+    if (likeBtn) {
+      handleToggleLike(likeBtn.dataset.likeDoc);
       return;
     }
 
