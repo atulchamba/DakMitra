@@ -9,6 +9,7 @@ window.DAKMITRA_CONFIG = {
   TAGLINE: 'Multi-Office Diary, Dispatch & Correspondence Desk',
   INSTITUTION: 'Samagra Shiksha · DIET Saru, District Chamba (H.P.)',
   API_URL: 'https://script.google.com/macros/s/AKfycbx16YLcYo33veZgvmQR7l4wJ7pFVA7r-x4SU4ezdZZmk4-ZkvbMaqgFfYqkOjNkyM4H/exec',
+  GOOGLE_CLIENT_ID: '', // Optional: set here OR in Apps Script Project Properties (GOOGLE_CLIENT_ID)
   VERSION: '1.0.0',
   STORAGE_KEY: 'dakmitra-state-v2',
   PUBLIC_CACHE_KEY: 'dakmitra-public-v1',

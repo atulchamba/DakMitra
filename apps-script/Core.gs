@@ -1,6 +1,6 @@
 /**
  * DakMitra — Core Helpers
- * Re-entrant script locking, crypto/OTP utilities, safe URL guards,
+ * Re-entrant script locking, crypto/session utilities, safe URL guards,
  * HTML escaping, and Asia/Kolkata date calculations.
  */
 
@@ -98,14 +98,6 @@ function constantTimeEquals_(a, b) {
   return diff === 0;
 }
 
-function generateNumericOtp_(digits) {
-  const len = digits || APP_CONFIG.OTP.DIGITS;
-  const max = Math.pow(10, len);
-  // Derive digits from UUID entropy (non-predictable within V8 Apps Script)
-  const hex = sha256Hex_(Utilities.getUuid() + ':' + Utilities.getUuid() + ':' + Date.now());
-  const num = parseInt(hex.slice(0, 12), 16) % max;
-  return String(num).padStart(len, '0');
-}
 
 function nowIso_() {
   return new Date().toISOString();

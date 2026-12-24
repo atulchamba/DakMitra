@@ -721,6 +721,56 @@ mark.ocr-hit { background: #fde68a; color: #132a2e; padding: 0 3px; border-radiu
   border: 1px solid var(--line);
 }
 .modal h2 { margin: 0 0 6px; font-size: 20px; }
+.google-btn-wrap {
+  display: flex;
+  justify-content: center;
+  min-height: 44px;
+  margin: 16px 0 10px;
+}
+.google-demo-btn {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: #fff;
+  color: #1f1f1f;
+  border: 1px solid #dadce0;
+  border-radius: var(--r-pill);
+  padding: 10px 16px;
+  font-weight: 600;
+  font-size: 14px;
+  cursor: pointer;
+}
+.google-demo-btn:hover { background: #f8f9fa; border-color: #c6c9ce; }
+.google-g {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: conic-gradient(#4285f4 0 90deg, #34a853 90deg 180deg, #fbbc05 180deg 270deg, #ea4335 270deg 360deg);
+  color: #fff;
+  font-weight: 700;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.google-setup-box {
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  padding: 12px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  margin: 14px 0 8px;
+}
+.google-setup-box code {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  background: #eae4d7;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
 
 .drawer-backdrop {
   position: fixed;

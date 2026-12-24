@@ -1,13 +1,18 @@
 /**
- * DakMitra — Email + OTP Authentication & Multi-Office Session Layer
+ * DakMitra — Sign in with Google & Multi-Office Session Layer
  *
  * Designed for phones and multi-office staff (one person may belong to
  * two or more offices, e.g., DIET Saru + DPO Samagra Shiksha Chamba).
- * - Sends a 6-digit OTP to registered email addresses only.
- * - Stores SHA-256(salt + otp) in CacheService (10-min TTL, max 5 attempts, 60s resend cooldown).
+ * - Verifies Google Identity Services (GIS) ID tokens server-side via tokeninfo.
+ * - Enforces matching GOOGLE_CLIENT_ID audience, valid issuer, expiry, and verified email.
+ * - Allows only emails registered & active in the People / Memberships sheets.
  * - Sessions expire after 6 hours idle or 14 hours max age.
  * - Passive polling calls (changeStamp) do NOT extend the idle session timer.
  */
+
+function getPublicGoogleClientId_() {
+  return normalizeText_(getProp_('GOOGLE_CLIENT_ID'));
+}
 
 function getActiveMembershipsForEmail_(email) {
   const clean = normalizeEmail_(email);
@@ -50,83 +55,62 @@ function getActiveMembershipsForEmail_(email) {
   return { person: person, memberships: memberships };
 }
 
-function requestOtp_(email) {
-  const clean = normalizeEmail_(email);
-  if (!isValidEmail_(clean)) throw new Error('Please enter a valid email address.');
-
-  const resolved = getActiveMembershipsForEmail_(clean);
-  if (!resolved.person || !resolved.memberships.length) {
-    throw new Error('This email is not registered with any active DakMitra office. Ask your office admin to add you.');
+function verifyGoogleIdToken_(idToken) {
+  const token = normalizeText_(idToken);
+  if (!token || token.split('.').length !== 3) {
+    throw new Error('Invalid Google sign-in token. Please try again.');
   }
 
-  const cache = CacheService.getScriptCache();
-  const key = APP_CONFIG.OTP.CACHE_PREFIX + sha256Hex_(clean).slice(0, 24);
-  const existing = parseJsonSafe_(cache.get(key), null);
-  const now = Date.now();
-
-  if (existing && (now - existing.sentAt) < APP_CONFIG.OTP.RESEND_COOLDOWN_SEC * 1000) {
-    const wait = Math.ceil((APP_CONFIG.OTP.RESEND_COOLDOWN_SEC * 1000 - (now - existing.sentAt)) / 1000);
-    throw new Error('Please wait ' + wait + ' seconds before requesting another OTP.');
+  const expectedClientId = getPublicGoogleClientId_();
+  if (!expectedClientId) {
+    throw new Error('GOOGLE_CLIENT_ID is not set in Apps Script Project Properties.');
   }
 
-  const otp = generateNumericOtp_(APP_CONFIG.OTP.DIGITS);
-  const salt = Utilities.getUuid();
-  const record = {
-    salt: salt,
-    hash: sha256Hex_(salt + ':' + otp),
-    attempts: 0,
-    sentAt: now
-  };
-  cache.put(key, JSON.stringify(record), APP_CONFIG.OTP.TTL_SECONDS);
+  const url = APP_CONFIG.AUTH.TOKENINFO_URL + '?id_token=' + encodeURIComponent(token);
+  const res = UrlFetchApp.fetch(url, { method: 'get', muteHttpExceptions: true });
+  if (res.getResponseCode() !== 200) {
+    throw new Error('Google sign-in could not be verified. Please sign in again.');
+  }
 
-  const officeList = resolved.memberships.map(function (m) { return m.shortName; }).join(', ');
-  const subject = 'DakMitra sign-in OTP: ' + otp;
-  const body =
-    'Namaste ' + resolved.person.FullName + ',\n\n' +
-    'Your one-time sign-in code for DakMitra (' + officeList + ') is:\n\n' +
-    '    ' + otp + '\n\n' +
-    'This code expires in 10 minutes. Do not share it with anyone.\n\n' +
-    '— DakMitra · Samagra Shiksha Chamba';
+  const info = parseJsonSafe_(res.getContentText(), null);
+  if (!info) {
+    throw new Error('Invalid response while verifying Google sign-in.');
+  }
 
-  MailApp.sendEmail({ to: clean, subject: subject, body: body });
-  return {
-    sent: true,
-    email: clean,
-    expiresInSec: APP_CONFIG.OTP.TTL_SECONDS,
-    cooldownSec: APP_CONFIG.OTP.RESEND_COOLDOWN_SEC
-  };
+  const aud = normalizeText_(info.aud);
+  if (!constantTimeEquals_(aud, expectedClientId)) {
+    throw new Error('Google sign-in client ID mismatch. Check GOOGLE_CLIENT_ID settings.');
+  }
+
+  const iss = normalizeText_(info.iss);
+  if (APP_CONFIG.AUTH.ISSUERS.indexOf(iss) === -1) {
+    throw new Error('Untrusted Google token issuer.');
+  }
+
+  const expSec = Number(info.exp);
+  if (!isFinite(expSec) || (expSec * 1000) <= Date.now()) {
+    throw new Error('Google sign-in token has expired. Please try again.');
+  }
+
+  const verified = info.email_verified === true || String(info.email_verified).toLowerCase() === 'true';
+  const email = normalizeEmail_(info.email);
+  if (!verified || !isValidEmail_(email)) {
+    throw new Error('Your Google account email is not verified.');
+  }
+
+  return { email: email, name: normalizeText_(info.name) };
 }
 
-function verifyOtp_(email, otpInput) {
-  const clean = normalizeEmail_(email);
-  const otp = String(otpInput || '').replace(/\D/g, '');
-  if (!isValidEmail_(clean)) throw new Error('Enter a valid email address.');
-  if (otp.length !== APP_CONFIG.OTP.DIGITS) throw new Error('Enter the 6-digit OTP sent to your email.');
+function googleSignIn_(idToken) {
+  const identity = verifyGoogleIdToken_(idToken);
+  const clean = identity.email;
 
-  const cache = CacheService.getScriptCache();
-  const key = APP_CONFIG.OTP.CACHE_PREFIX + sha256Hex_(clean).slice(0, 24);
-  const record = parseJsonSafe_(cache.get(key), null);
-  if (!record) throw new Error('OTP expired or not requested. Please request a new code.');
-
-  if (record.attempts >= APP_CONFIG.OTP.MAX_ATTEMPTS) {
-    cache.remove(key);
-    throw new Error('Too many wrong attempts. Please request a fresh OTP.');
-  }
-
-  const candidateHash = sha256Hex_(record.salt + ':' + otp);
-  if (!constantTimeEquals_(candidateHash, record.hash)) {
-    record.attempts++;
-    cache.put(key, JSON.stringify(record), APP_CONFIG.OTP.TTL_SECONDS);
-    const left = Math.max(0, APP_CONFIG.OTP.MAX_ATTEMPTS - record.attempts);
-    throw new Error('Incorrect OTP. ' + left + ' attempt' + (left === 1 ? '' : 's') + ' remaining.');
-  }
-
-  cache.remove(key);
   const resolved = getActiveMembershipsForEmail_(clean);
   if (!resolved.person || !resolved.memberships.length) {
-    throw new Error('No active office membership found for this account.');
+    throw new Error('The Google account "' + clean + '" is not registered with any active DakMitra office. Ask your office admin to add it.');
   }
 
+  const cache = CacheService.getScriptCache();
   const token = sha256Hex_(Utilities.getUuid() + ':' + clean + ':' + Date.now() + ':' + Utilities.getUuid());
   const activeOffice = resolved.memberships[0];
   const sessionObj = {
@@ -138,7 +122,7 @@ function verifyOtp_(email, otpInput) {
     createdAt: Date.now()
   };
   cache.put(APP_CONFIG.SESSION.CACHE_PREFIX + token, JSON.stringify(sessionObj), APP_CONFIG.SESSION.TTL_SECONDS);
-  logAudit_(clean, activeOffice.officeId, 'SIGN_IN_OTP', 'Person', resolved.person.PersonId, 'Signed in via email OTP');
+  logAudit_(clean, activeOffice.officeId, 'SIGN_IN_GOOGLE', 'Person', resolved.person.PersonId, 'Signed in with Google');
 
   return {
     session: token,
@@ -156,7 +140,7 @@ function verifyOtp_(email, otpInput) {
 function getSession_(token, touchIdle) {
   const clean = String(token || '').trim();
   if (!/^[a-f0-9]{64}$/.test(clean)) {
-    throw new Error('Your session has ended. Please sign in with Email + OTP.');
+    throw new Error('Your session has ended. Please sign in with Google.');
   }
   const cache = CacheService.getScriptCache();
   const key = APP_CONFIG.SESSION.CACHE_PREFIX + clean;

@@ -15,6 +15,7 @@ function doGet(e) {
         ok: true,
         app: APP_CONFIG.NAME,
         district: APP_CONFIG.DISTRICT,
+        googleClientId: getPublicGoogleClientId_(),
         time: nowIso_()
       });
     }
@@ -25,7 +26,7 @@ function doGet(e) {
         cached = buildPublicPayload_();
         cachePutChunked_(APP_CONFIG.CACHE.PUBLIC_KEY, cached, APP_CONFIG.CACHE.PUBLIC_TTL_SEC);
       }
-      return jsonOutput_(Object.assign({ ok: true }, cached));
+      return jsonOutput_(Object.assign({ ok: true, googleClientId: getPublicGoogleClientId_() }, cached));
     }
 
     return HtmlService.createHtmlOutput(
@@ -51,8 +52,7 @@ function doPost(e) {
     const payload = req.payload || {};
 
     // Unauthenticated auth routes
-    if (action === 'auth.requestOtp') return jsonOutput_({ ok: true, result: requestOtp_(payload.email) });
-    if (action === 'auth.verifyOtp') return jsonOutput_({ ok: true, result: verifyOtp_(payload.email, payload.otp) });
+    if (action === 'auth.googleSignIn') return jsonOutput_({ ok: true, result: googleSignIn_(payload.idToken) });
     if (action === 'auth.signOut') return jsonOutput_({ ok: true, result: signOut_(req.session) });
 
     // Passive poll: do NOT extend idle session TTL

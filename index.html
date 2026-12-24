@@ -6,17 +6,17 @@
   <title>DakMitra · Multi-Office Diary, Dispatch &amp; Circulars Portal</title>
   <meta name="description" content="DakMitra connects Samagra Shiksha Chamba, DIET Saru, and block BPO/BEEO offices with inward/outward registers, verbal directions, OCR pre-fill, AI drafting, and public circulars.">
   <meta name="theme-color" content="#132a2e">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://script.google.com https://script.googleusercontent.com; manifest-src 'self'; base-uri 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; frame-src https://accounts.google.com; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://accounts.google.com; manifest-src 'self'; base-uri 'none'; object-src 'none'">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;700&family=Noto+Sans+Devanagari:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap">
-  <link rel="stylesheet" href="styles.css?v=4">
-  <script src="site-config.js?v=4" defer></script>
-  <script src="demo-data.js?v=4" defer></script>
-  <script src="app.js?v=4" defer></script>
+  <link rel="stylesheet" href="styles.css?v=5">
+  <script src="site-config.js?v=5" defer></script>
+  <script src="demo-data.js?v=5" defer></script>
+  <script src="app.js?v=5" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#mainContent">Skip to content</a>
@@ -33,7 +33,7 @@
     <div class="topbar-actions">
       <select id="officeSwitcher" class="office-switcher" aria-label="Active office" hidden></select>
       <button type="button" class="btn btn-secondary btn-sm" id="installBtn" hidden>Install</button>
-      <button type="button" class="btn btn-seal btn-sm" id="authBtn">Sign in (OTP)</button>
+      <button type="button" class="btn btn-seal btn-sm" id="authBtn">Sign in with Google</button>
     </div>
   </header>
 
@@ -44,33 +44,30 @@
 
   <nav class="bottom-nav no-print" id="bottomNav" aria-label="Mobile navigation"></nav>
 
-  <!-- Email + OTP Sign-In Modal -->
+  <!-- Sign in with Google Modal -->
   <div class="backdrop" id="authModal" role="dialog" aria-modal="true" aria-labelledby="authTitle" hidden>
     <div class="modal">
       <div class="panel-head">
-        <h2 id="authTitle">Sign in with Email OTP</h2>
+        <h2 id="authTitle">Sign in with Google</h2>
         <button type="button" class="btn btn-ghost btn-sm" id="closeAuthBtn" aria-label="Close sign-in">✕</button>
       </div>
-      <p class="small muted" id="authHint">Enter your registered office email to receive a 6-digit one-time code. One email can access multiple offices.</p>
+      <p class="small muted" id="authHint">Use your registered Google email to open your office desk. One Google account can access multiple offices.</p>
 
-      <div id="otpStepEmail">
-        <div class="field" style="margin:14px 0">
-          <label for="loginEmail">Registered email</label>
-          <input id="loginEmail" type="email" placeholder="name@office.gov.in" autocomplete="email">
-        </div>
-        <button type="button" class="btn btn-seal" id="sendOtpBtn" style="width:100%">Send 6-digit OTP</button>
-        <p class="tiny muted" id="demoLoginHint" style="margin-top:10px"></p>
+      <div id="googleBtnWrap" class="google-btn-wrap" hidden>
+        <div id="googleBtnContainer"></div>
       </div>
 
-      <div id="otpStepCode" hidden>
-        <div class="field" style="margin:14px 0">
-          <label for="loginOtp">6-digit code sent to <span id="otpTargetEmail"></span></label>
-          <input id="loginOtp" class="mono" type="text" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="one-time-code">
-        </div>
-        <button type="button" class="btn btn-sage" id="verifyOtpBtn" style="width:100%">Verify &amp; Open Desk</button>
-        <button type="button" class="btn btn-ghost btn-sm" id="backOtpBtn" style="width:100%;margin-top:8px">Change email</button>
+      <button type="button" class="google-demo-btn" id="googleDemoBtn" hidden>
+        <span class="google-g" aria-hidden="true">G</span>
+        <span>Continue with Google (Demo)</span>
+      </button>
+
+      <div id="googleSetupNote" class="google-setup-box" hidden>
+        <strong>One-time setup needed:</strong> Add your Google OAuth 2.0 Web Client ID as <code>GOOGLE_CLIENT_ID</code> in Apps Script <strong>Project Settings → Script Properties</strong> (or in <code>site-config.js</code>), and authorize your site origin in Google Cloud Console.
       </div>
 
+      <p class="tiny muted" id="googleStatusNote" style="text-align:center;margin:8px 0 0"></p>
+      <p class="tiny muted" id="demoLoginHint" style="margin-top:10px"></p>
       <p class="field-warn" id="authError" role="alert"></p>
     </div>
   </div>

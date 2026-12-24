@@ -43,7 +43,9 @@
       status: ''
     },
     searchQuery: { q: '', from: '', to: '', recordType: '', interventionId: '' },
-    demoOtpCode: ''
+    googleClientId: String(CFG.GOOGLE_CLIENT_ID || '').trim(),
+    gisPromise: null,
+    gisRenderedFor: ''
   };
 
   /* -------------------- Utilities -------------------- */
@@ -204,7 +206,7 @@
     catch (e) { throw new Error('Server response could not be parsed. Please retry.'); }
     if (!json || !json.ok) {
       const msg = (json && json.error) || 'Request failed.';
-      if (/session has (ended|expired)|daily session limit/i.test(msg) && action !== 'auth.verifyOtp') {
+      if (/session has (ended|expired)|daily session limit/i.test(msg) && action !== 'auth.googleSignIn') {
         clearLiveSession();
         state.view = 'public';
         renderAll();
@@ -222,6 +224,9 @@
         const parsed = JSON.parse(cached);
         if (parsed && Array.isArray(parsed.documents)) {
           state.publicDocsLive = parsed.documents;
+          if (!state.googleClientId && parsed.googleClientId) {
+            state.googleClientId = String(parsed.googleClientId).trim();
+          }
           if (state.view === 'public') renderPublic();
         }
       }
@@ -231,6 +236,10 @@
       const data = JSON.parse(await res.text());
       if (data && data.ok && Array.isArray(data.documents)) {
         state.publicDocsLive = data.documents;
+        if (!CFG.GOOGLE_CLIENT_ID && data.googleClientId) {
+          state.googleClientId = String(data.googleClientId).trim();
+          if (!$('authModal').hidden && !state.user) renderGoogleSignInState();
+        }
         if (Array.isArray(data.offices) && !state.user) {
           state.data.offices = data.offices.map((o) => ({ OfficeId: o.id, ShortName: o.name, OfficeName: o.name }));
         }
@@ -408,8 +417,8 @@
       sw.hidden = true;
     }
 
-    $('authBtn').textContent = loggedIn ? 'Sign out' : 'Sign in (OTP)';
-    $('authBtn').title = loggedIn ? `Signed in as ${state.user.fullName} (${state.user.email})` : 'Sign in with Email OTP';
+    $('authBtn').textContent = loggedIn ? 'Sign out' : 'Sign in with Google';
+    $('authBtn').title = loggedIn ? `Signed in as ${state.user.fullName} (${state.user.email})` : 'Sign in with your registered Google account';
     $('authBtn').className = loggedIn ? 'btn btn-secondary btn-sm' : 'btn btn-seal btn-sm';
     const badge = $('modeBadge');
     badge.textContent = IS_DEMO ? 'Demo' : 'Live';
@@ -518,7 +527,7 @@
 
       <section class="faq" style="margin-top:28px">
         <h2 style="font-size:17px;margin:0 0 10px">Quick Guide</h2>
-        <details><summary>How do office staff sign in?<span>+</span></summary><p>Click <strong>Sign in (OTP)</strong> in the top bar and enter your registered office email. If you belong to multiple offices (e.g., DPO Chamba and DIET Saru), switch between them using the top-bar dropdown without signing in again.</p></details>
+        <details><summary>How do office staff sign in?<span>+</span></summary><p>Click <strong>Sign in with Google</strong> in the top bar and pick your registered Google account. If you belong to multiple offices (e.g., DPO Chamba and DIET Saru), switch between them using the top-bar dropdown without signing in again.</p></details>
         <details><summary>How does duplicate register-number blocking work?<span>+</span></summary><p>Each office maintains its own Diary (Inward) and Dispatch (Outward) registers. Manual numbers are checked server-side per <em>(Office + Year)</em> so two clerks can never reuse the same number by mistake.</p></details>
         <details><summary>Are AI OCR and AI drafts auto-published?<span>+</span></summary><p>Never. AI OCR pre-fills details for a clerk to verify before saving, and every AI-drafted letter in the 6 official manual formats requires explicit human approval before a dispatch number or PDF is finalized.</p></details>
       </section>
@@ -1417,7 +1426,7 @@
         <div class="panel-head"><h2>Register Staff Member (Multi-Office Ready)</h2></div>
         <form id="memForm" class="form-grid">
           <div class="field"><label for="memName">Full name *</label><input id="memName" required placeholder="e.g. Rajesh Kumar"></div>
-          <div class="field"><label for="memEmail">Registered email (for OTP) *</label><input id="memEmail" type="email" required placeholder="rajesh@example.gov.in"></div>
+          <div class="field"><label for="memEmail">Registered Google email *</label><input id="memEmail" type="email" required placeholder="rajesh@gmail.com"></div>
           <div class="field"><label for="memRole">Role</label><select id="memRole">${ROLES.map((r) => `<option value="${r}">${r}</option>`).join('')}</select></div>
           <div class="field"><label for="memOffice">Assign to office</label><select id="memOffice">${(state.data.offices || []).map((o) => `<option value="${esc(o.OfficeId)}"${o.OfficeId === off.OfficeId ? ' selected' : ''}>${esc(o.ShortName)}</option>`).join('')}</select></div>
           <div class="form-full" style="text-align:right"><button type="submit" class="btn btn-sm" id="memSaveBtn">+ Add Membership</button></div>
@@ -1538,77 +1547,139 @@
     $('drawerBackdrop').hidden = false;
   }
 
-  function openAuthModal() {
-    $('authError').textContent = '';
-    $('otpStepEmail').hidden = false;
-    $('otpStepCode').hidden = true;
-    $('demoLoginHint').textContent = IS_DEMO
-      ? 'Demo mode: use demo@dakmitra.in (belongs to both DPO Chamba & DIET Saru!) or any listed email.'
-      : '';
-    if (IS_DEMO) $('loginEmail').value = 'demo@dakmitra.in';
-    $('authModal').hidden = false;
-    $('loginEmail').focus();
-  }
-
-  function handleSendOtp() {
-    withBusy($('sendOtpBtn'), async () => {
-      const email = $('loginEmail').value.trim().toLowerCase();
-      $('authError').textContent = '';
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
-        $('authError').textContent = 'Please enter a valid email address.';
+  function loadGoogleIdentityScript() {
+    if (window.google && window.google.accounts && window.google.accounts.id) {
+      return Promise.resolve();
+    }
+    if (state.gisPromise) return state.gisPromise;
+    state.gisPromise = new Promise((resolve, reject) => {
+      const existing = document.querySelector('script[data-gis="true"]');
+      if (existing) {
+        existing.addEventListener('load', () => resolve(), { once: true });
+        existing.addEventListener('error', () => { state.gisPromise = null; reject(new Error('Could not load Google Sign-In script.')); }, { once: true });
         return;
       }
-      try {
-        if (IS_DEMO) {
-          const person = (state.data.people || []).find((p) => p.Email.toLowerCase() === email);
-          if (!person) throw new Error('Email not found. Try demo@dakmitra.in.');
-          state.demoOtpCode = String(Math.floor(100000 + Math.random() * 900000));
-          $('otpTargetEmail').textContent = email;
-          $('loginOtp').value = state.demoOtpCode;
-          $('otpStepEmail').hidden = true;
-          $('otpStepCode').hidden = false;
-          toast(`Demo OTP generated: ${state.demoOtpCode}`);
-          return;
-        }
-        await apiCall('auth.requestOtp', { email });
-        $('otpTargetEmail').textContent = email;
-        $('otpStepEmail').hidden = true;
-        $('otpStepCode').hidden = false;
-        toast('6-digit OTP sent to your email.');
-      } catch (err) { $('authError').textContent = err.message; }
+      const s = document.createElement('script');
+      s.src = 'https://accounts.google.com/gsi/client';
+      s.async = true;
+      s.defer = true;
+      s.dataset.gis = 'true';
+      s.onload = () => resolve();
+      s.onerror = () => {
+        state.gisPromise = null;
+        reject(new Error('Could not load Google Sign-In. Check your internet connection or ad blocker.'));
+      };
+      document.head.appendChild(s);
     });
+    return state.gisPromise;
   }
 
-  function handleVerifyOtp() {
-    withBusy($('verifyOtpBtn'), async () => {
-      const email = $('loginEmail').value.trim().toLowerCase();
-      const otp = $('loginOtp').value.replace(/\D/g, '');
+  async function renderGoogleSignInState() {
+    const wrap = $('googleBtnWrap');
+    const container = $('googleBtnContainer');
+    const demoBtn = $('googleDemoBtn');
+    const setupNote = $('googleSetupNote');
+    const statusNote = $('googleStatusNote');
+    const hint = $('demoLoginHint');
+
+    $('authError').textContent = '';
+    statusNote.textContent = '';
+
+    if (IS_DEMO) {
+      wrap.hidden = true;
+      setupNote.hidden = true;
+      demoBtn.hidden = false;
+      hint.textContent = 'Demo mode: signs in as demo@dakmitra.in (belongs to both DPO Chamba & DIET Saru).';
+      return;
+    }
+
+    demoBtn.hidden = true;
+    hint.textContent = 'Only Google accounts registered by your office admin can open the workspace.';
+
+    if (!state.googleClientId) {
+      wrap.hidden = true;
+      setupNote.hidden = false;
+      return;
+    }
+
+    setupNote.hidden = true;
+    wrap.hidden = false;
+    statusNote.textContent = state.gisRenderedFor === state.googleClientId ? '' : 'Loading Google Sign-In…';
+
+    try {
+      await loadGoogleIdentityScript();
+      if (!window.google || !window.google.accounts || !window.google.accounts.id) {
+        throw new Error('Google Sign-In library failed to initialize.');
+      }
+      if (state.gisRenderedFor !== state.googleClientId || !container.hasChildNodes()) {
+        container.innerHTML = '';
+        window.google.accounts.id.initialize({
+          client_id: state.googleClientId,
+          callback: handleGoogleCredential,
+          auto_select: false,
+          cancel_on_tap_outside: true
+        });
+        window.google.accounts.id.renderButton(container, {
+          type: 'standard',
+          theme: 'outline',
+          size: 'large',
+          shape: 'pill',
+          text: 'signin_with',
+          width: Math.min(320, Math.max(220, (wrap.clientWidth || 300) - 8))
+        });
+        state.gisRenderedFor = state.googleClientId;
+      }
+      statusNote.textContent = '';
+    } catch (err) {
+      statusNote.textContent = '';
+      $('authError').textContent = err.message;
+    }
+  }
+
+  function openAuthModal() {
+    $('authModal').hidden = false;
+    renderGoogleSignInState();
+  }
+
+  async function handleGoogleCredential(response) {
+    const idToken = response && response.credential;
+    if (!idToken) {
+      $('authError').textContent = 'Google did not return a sign-in token. Please try again.';
+      return;
+    }
+    $('authError').textContent = '';
+    $('googleStatusNote').textContent = 'Verifying Google account…';
+    try {
+      const res = await apiCall('auth.googleSignIn', { idToken });
+      state.session = res.session;
+      saveLiveSession();
+      await refreshWorkspaceLive();
+      startPolling();
+      state.view = 'desk';
+      $('authModal').hidden = true;
+      $('googleStatusNote').textContent = '';
+      renderAll();
+      toast(`Signed in as ${state.user.fullName}`);
+    } catch (err) {
+      $('googleStatusNote').textContent = '';
+      $('authError').textContent = err.message;
+    }
+  }
+
+  function handleDemoGoogleSignIn() {
+    withBusy($('googleDemoBtn'), async () => {
       $('authError').textContent = '';
-      try {
-        if (IS_DEMO) {
-          if (otp !== state.demoOtpCode) throw new Error('Incorrect OTP code.');
-          const person = (state.data.people || []).find((p) => p.Email.toLowerCase() === email);
-          state.user = { fullName: person.FullName, email: person.Email };
-          state.memberships = (person.OfficeIds || []).map((oid) => ({
-            officeId: oid, shortName: (officeById(oid) || {}).ShortName || oid, role: person.Role
-          }));
-          state.activeOfficeId = state.memberships[0].officeId;
-          state.view = 'desk';
-          $('authModal').hidden = true;
-          renderAll();
-          toast(`Signed in as ${person.FullName}`);
-          return;
-        }
-        const res = await apiCall('auth.verifyOtp', { email, otp });
-        state.session = res.session;
-        saveLiveSession();
-        await refreshWorkspaceLive();
-        startPolling();
-        state.view = 'desk';
-        $('authModal').hidden = true;
-        renderAll();
-        toast(`Signed in as ${state.user.fullName}`);
-      } catch (err) { $('authError').textContent = err.message; }
+      const person = (state.data.people || []).find((p) => p.Email.toLowerCase() === 'demo@dakmitra.in') || (state.data.people || [])[0];
+      if (!person) throw new Error('Demo user not found.');
+      state.user = { fullName: person.FullName, email: person.Email };
+      state.memberships = (person.OfficeIds || []).map((oid) => ({
+        officeId: oid, shortName: (officeById(oid) || {}).ShortName || oid, role: person.Role
+      }));
+      state.activeOfficeId = state.memberships[0].officeId;
+      state.view = 'desk';
+      $('authModal').hidden = true;
+      renderAll();
+      toast(`Signed in as ${person.FullName}`);
     });
   }
 
@@ -1815,6 +1886,9 @@
     $('authBtn').addEventListener('click', async () => {
       if (state.user) {
         if (!IS_DEMO && state.session) { try { await apiCall('auth.signOut', {}); } catch (e) { /* ignore */ } }
+        if (window.google && window.google.accounts && window.google.accounts.id) {
+          try { window.google.accounts.id.disableAutoSelect(); } catch (e) { /* ignore */ }
+        }
         clearLiveSession();
         state.view = 'public';
         renderAll();
@@ -1822,9 +1896,7 @@
       } else openAuthModal();
     });
     $('closeAuthBtn').addEventListener('click', () => { $('authModal').hidden = true; });
-    $('sendOtpBtn').addEventListener('click', handleSendOtp);
-    $('verifyOtpBtn').addEventListener('click', handleVerifyOtp);
-    $('backOtpBtn').addEventListener('click', () => { $('otpStepEmail').hidden = false; $('otpStepCode').hidden = true; });
+    $('googleDemoBtn').addEventListener('click', handleDemoGoogleSignIn);
     $('closeDrawerBtn').addEventListener('click', () => { $('drawerBackdrop').hidden = true; });
     $('drawerBackdrop').addEventListener('click', (e) => { if (e.target === $('drawerBackdrop')) $('drawerBackdrop').hidden = true; });
 

@@ -26,12 +26,9 @@ const APP_CONFIG = {
     'text/plain',
     'text/csv'
   ],
-  OTP: {
-    DIGITS: 6,
-    TTL_SECONDS: 600,          // 10 minutes
-    RESEND_COOLDOWN_SEC: 60,   // 1 minute between OTP emails
-    MAX_ATTEMPTS: 5,
-    CACHE_PREFIX: 'PS_OTP_'
+  AUTH: {
+    TOKENINFO_URL: 'https://oauth2.googleapis.com/tokeninfo',
+    ISSUERS: ['https://accounts.google.com', 'accounts.google.com']
   },
   SESSION: {
     TTL_SECONDS: 21600,        // 6 hours sliding on REAL user actions only (not changeStamp polls)
