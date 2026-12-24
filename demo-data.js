@@ -47,7 +47,7 @@
       Address: 'DIET Campus, Saru, District Chamba (H.P.) 176314',
       Phone: '01899-222XXX',
       Email: 'dpo-chamba-hp@example.gov.in',
-      LogoUrl: 'icons/icon-192.png'
+      LogoUrl: 'icons/logo-192.png'
     },
     {
       OfficeId: 'off-diet-saru',
@@ -63,7 +63,7 @@
       Address: 'V.P.O. Saru, Tehsil & Distt. Chamba (H.P.) 176314',
       Phone: '01899-223XXX',
       Email: 'diet-saru-hp@example.gov.in',
-      LogoUrl: 'icons/icon-192.png'
+      LogoUrl: 'icons/logo-192.png'
     }
   ];
 
@@ -84,7 +84,7 @@
       Address: `${blk}, Distt. Chamba, Himachal Pradesh`,
       Phone: '',
       Email: '',
-      LogoUrl: 'icons/icon-192.png'
+      LogoUrl: 'icons/logo-192.png'
     });
     offices.push({
       OfficeId: `off-beeo-${num}`,
@@ -100,7 +100,7 @@
       Address: `${blk}, Distt. Chamba, Himachal Pradesh`,
       Phone: '',
       Email: '',
-      LogoUrl: 'icons/icon-192.png'
+      LogoUrl: 'icons/logo-192.png'
     });
   });
 

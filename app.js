@@ -1380,7 +1380,7 @@
             <div class="field form-full"><label for="lhTitle">Office title line</label><input id="lhTitle" value="${esc(off.LetterheadTitle)}"></div>
             <div class="field form-full"><label for="lhSub">Subtitle</label><input id="lhSub" value="${esc(off.LetterheadSubtitle)}"></div>
             <div class="field form-full"><label for="lhAddr">Address</label><input id="lhAddr" value="${esc(off.Address)}"></div>
-            <div class="field form-full"><label for="lhLogo">Optional logo URL</label><input id="lhLogo" value="${esc(off.LogoUrl || '')}" placeholder="icons/icon-192.png or https://..."></div>
+            <div class="field form-full"><label for="lhLogo">Optional logo URL</label><input id="lhLogo" value="${esc(off.LogoUrl || '')}" placeholder="icons/logo-192.png or https://..."></div>
             <div class="form-full" style="text-align:right"><button type="submit" class="btn btn-seal btn-sm" id="lhSaveBtn">Save letterhead</button></div>
           </form>
         </section>

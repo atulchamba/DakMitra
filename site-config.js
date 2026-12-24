@@ -10,7 +10,7 @@ window.DAKMITRA_CONFIG = {
   INSTITUTION: 'Samagra Shiksha · DIET Saru, District Chamba (H.P.)',
   API_URL: '',
   VERSION: '1.0.0',
-  STORAGE_KEY: 'dakmitra-state-v1',
+  STORAGE_KEY: 'dakmitra-state-v2',
   PUBLIC_CACHE_KEY: 'dakmitra-public-v1',
   PAGE_SIZE: 12
 };
