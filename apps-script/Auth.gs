@@ -1,5 +1,5 @@
 /**
- * PatraSetu — Email + OTP Authentication & Multi-Office Session Layer
+ * DakMitra — Email + OTP Authentication & Multi-Office Session Layer
  *
  * Designed for phones and multi-office staff (one person may belong to
  * two or more offices, e.g., DIET Saru + DPO Samagra Shiksha Chamba).
@@ -56,7 +56,7 @@ function requestOtp_(email) {
 
   const resolved = getActiveMembershipsForEmail_(clean);
   if (!resolved.person || !resolved.memberships.length) {
-    throw new Error('This email is not registered with any active PatraSetu office. Ask your office admin to add you.');
+    throw new Error('This email is not registered with any active DakMitra office. Ask your office admin to add you.');
   }
 
   const cache = CacheService.getScriptCache();
@@ -80,13 +80,13 @@ function requestOtp_(email) {
   cache.put(key, JSON.stringify(record), APP_CONFIG.OTP.TTL_SECONDS);
 
   const officeList = resolved.memberships.map(function (m) { return m.shortName; }).join(', ');
-  const subject = 'PatraSetu sign-in OTP: ' + otp;
+  const subject = 'DakMitra sign-in OTP: ' + otp;
   const body =
     'Namaste ' + resolved.person.FullName + ',\n\n' +
-    'Your one-time sign-in code for PatraSetu (' + officeList + ') is:\n\n' +
+    'Your one-time sign-in code for DakMitra (' + officeList + ') is:\n\n' +
     '    ' + otp + '\n\n' +
     'This code expires in 10 minutes. Do not share it with anyone.\n\n' +
-    '— PatraSetu · Samagra Shiksha Chamba';
+    '— DakMitra · Samagra Shiksha Chamba';
 
   MailApp.sendEmail({ to: clean, subject: subject, body: body });
   return {

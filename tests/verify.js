@@ -25,7 +25,7 @@ console.log(`PASS: Syntax valid for ${jsFiles.length} JS + ${gsFiles.length} GS 
 
 // 2. Validate manifest.webmanifest & appsscript.json
 const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.webmanifest'), 'utf8'));
-assert.strictEqual(manifest.name.includes('PatraSetu'), true);
+assert.strictEqual(manifest.name.includes('DakMitra'), true);
 manifest.icons.forEach((icon) => {
   assert.strictEqual(fs.existsSync(path.join(ROOT, icon.src)), true, `Missing icon: ${icon.src}`);
 });
@@ -91,7 +91,7 @@ console.log(`PASS: CacheService chunk size (${chunkChars} chars) is safely under
 const demoSandbox = { window: {} };
 vm.createContext(demoSandbox);
 vm.runInContext(fs.readFileSync(path.join(ROOT, 'demo-data.js'), 'utf8'), demoSandbox);
-const demo = demoSandbox.window.PATRASETU_DEMO;
+const demo = demoSandbox.window.DAKMITRA_DEMO;
 assert.strictEqual(demo.offices.length, 32);
 assert.ok(demo.inward.some((r) => r.ExtractedText.includes('निपुण')), 'Expected Hindi OCR demo record');
 assert.ok(demo.outward.some((o) => (o.recipients || []).some((r) => r.Status === 'Returned')));

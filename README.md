@@ -1,4 +1,4 @@
-# PatraSetu
+# DakMitra
 
 **Multi-Office Diary, Dispatch, Verbal Directions & Official Circulars Portal**  
 Built cleanly from scratch for **Samagra Shiksha · DIET Saru, District Chamba (H.P.)** and 15 Block BPO/BEEO pilot offices — completely independent from any existing website.
@@ -35,10 +35,10 @@ Built cleanly from scratch for **Samagra Shiksha · DIET Saru, District Chamba (
 
 ## Quick Setup (Go Live with Google Sheets)
 
-1. **Create a new Apps Script project** at <https://script.google.com> and name it `PatraSetu`.
+1. **Create a new Apps Script project** at <https://script.google.com> and name it `DakMitra`.
 2. Copy the files from `apps-script/` into the project (or push using `clasp` after copying `.clasp.json.example` → `.clasp.json`).
 3. Run **`initializeWorkspace()`** once from the Apps Script editor.
-   - Creates the `PatraSetu — Chamba` Drive folder tree, master 13-tab Google Sheet, 32 pilot offices (`DPO Chamba`, `DIET Saru`, and BPO+BEEO pairs for all 15 Chamba educational blocks: Banikhet, Bharmour, Chamba, Chowari, Garola, Gehra, Hardaspura, Kalhel, Kiani, Mehla, Pangi, Salooni, Sihunta, Sundla, Tissa), default categories, and your Admin membership.
+   - Creates the `DakMitra — Chamba` Drive folder tree, master 13-tab Google Sheet, 32 pilot offices (`DPO Chamba`, `DIET Saru`, and BPO+BEEO pairs for all 15 Chamba educational blocks: Banikhet, Bharmour, Chamba, Chowari, Garola, Gehra, Hardaspura, Kalhel, Kiani, Mehla, Pangi, Salooni, Sihunta, Sundla, Tissa), default categories, and your Admin membership.
 4. *(Optional AI OCR & Drafting)* In **Project Settings → Script Properties**, add:
    - `GEMINI_API_KEY`: your Gemini API key
    - `GEMINI_MODEL` *(optional)*: defaults to `gemini-2.5-flash`
@@ -57,4 +57,4 @@ Built cleanly from scratch for **Samagra Shiksha · DIET Saru, District Chamba (
 node tests/verify.js
 python3 -m http.server 8765
 ```
-Open `http://localhost:8765`. In Demo mode, click **Sign in (OTP)** and use **`demo@patrasetu.in`** (member of both `DPO Chamba` and `DIET Saru`).
+Open `http://localhost:8765`. In Demo mode, click **Sign in (OTP)** and use **`demo@dakmitra.in`** (member of both `DPO Chamba` and `DIET Saru`).

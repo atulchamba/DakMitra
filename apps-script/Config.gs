@@ -1,5 +1,5 @@
 /**
- * PatraSetu — Central Configuration & Declarative Google Sheets Schema
+ * DakMitra — Central Configuration & Declarative Google Sheets Schema
  * Clean-room architecture for multi-office district nodal correspondence
  * (Samagra Shiksha Chamba / DIET Saru + 15 Block BPO & BEEO pilot offices).
  *
@@ -8,7 +8,7 @@
  */
 
 const APP_CONFIG = {
-  NAME: 'PatraSetu',
+  NAME: 'DakMitra',
   DISTRICT: 'Chamba',
   STATE: 'Himachal Pradesh',
   TIME_ZONE: 'Asia/Kolkata',

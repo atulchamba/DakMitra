@@ -1,5 +1,5 @@
 /*
- * PatraSetu — Interactive Demo Dataset
+ * DakMitra — Interactive Demo Dataset
  * Mirrors the exact normalized Google Sheets schema (Offices, People, Memberships,
  * Interventions, InwardRegister, OutwardRegister, DispatchRecipients,
  * VerbalDirections, Drafts). Used when site-config.js API_URL is blank.
@@ -168,7 +168,7 @@
   ];
 
   const people = [
-    { PersonId: 'usr-01', FullName: 'Atul Kumar Mahajan', Email: 'demo@patrasetu.in', Phone: '98160-XXXXX', Designation: 'District Coordinator', Role: 'Admin', OfficeIds: ['off-dpo-chamba', 'off-diet-saru'] },
+    { PersonId: 'usr-01', FullName: 'Atul Kumar Mahajan', Email: 'demo@dakmitra.in', Phone: '98160-XXXXX', Designation: 'District Coordinator', Role: 'Admin', OfficeIds: ['off-dpo-chamba', 'off-diet-saru'] },
     { PersonId: 'usr-02', FullName: 'Dr. Kavita Thakur', Email: 'kavita@example.gov.in', Phone: '94180-XXXXX', Designation: 'FLN Coordinator', Role: 'Coordinator', OfficeIds: ['off-dpo-chamba'] },
     { PersonId: 'usr-03', FullName: 'Ramesh Kumar', Email: 'ramesh@example.gov.in', Phone: '98050-XXXXX', Designation: 'Dealing Assistant', Role: 'Assistant', OfficeIds: ['off-dpo-chamba'] },
     { PersonId: 'usr-04', FullName: 'Sanjay Verma', Email: 'sanjay@example.gov.in', Phone: '94184-XXXXX', Designation: 'ICT Coordinator', Role: 'Coordinator', OfficeIds: ['off-dpo-chamba', 'off-diet-saru'] },
@@ -273,8 +273,8 @@
       Mode: 'Portal + Email',
       Visibility: 'Public',
       Summary: 'Reminder to all pilot blocks to submit verified Grade 1–3 FLN baseline sheets.',
-      BodyText: 'In reference to SPO Shimla letter no. SPO/SSA/FLN/2026/884, you are requested to submit verified block-wise NIPUN Bharat baseline assessment data in the prescribed Excel sheet.\n\n1. Ensure every cluster head teacher signs the compiled sheet.\n2. Upload scanned forwarding copy directly via PatraSetu.\n3. Highlight schools requiring remedial reading camps.',
-      ApprovedBy: 'demo@patrasetu.in',
+      BodyText: 'In reference to SPO Shimla letter no. SPO/SSA/FLN/2026/884, you are requested to submit verified block-wise NIPUN Bharat baseline assessment data in the prescribed Excel sheet.\n\n1. Ensure every cluster head teacher signs the compiled sheet.\n2. Upload scanned forwarding copy directly via DakMitra.\n3. Highlight schools requiring remedial reading camps.',
+      ApprovedBy: 'demo@dakmitra.in',
       ApprovedAt: isoDaysFromToday(-6),
       recipients: [
         { RowId: 'rcp-1', DispatchId: 'out-201', SenderOfficeId: 'off-dpo-chamba', RecipientOfficeId: 'off-bpo-02', RecipientName: 'BPO Bharmour', Status: 'Accepted', ReceivedAt: isoDaysFromToday(-6), RepliedAt: isoDaysFromToday(-3), ReplyNote: 'Submitted all 42 GPS records.', DecisionNote: 'Complete and verified.' },
@@ -300,7 +300,7 @@
       Visibility: 'Public',
       Summary: 'Team schedule covering cluster visits across Mehla, Chamba, and Chowari blocks.',
       BodyText: 'The following officers/coordinators are hereby deputed to conduct supportive supervision visits to selected elementary schools during the upcoming month and upload brief visit notes under the concerned intervention folder.',
-      ApprovedBy: 'demo@patrasetu.in',
+      ApprovedBy: 'demo@dakmitra.in',
       ApprovedAt: isoDaysFromToday(-1),
       recipients: [
         { RowId: 'rcp-6', DispatchId: 'out-202', SenderOfficeId: 'off-dpo-chamba', RecipientOfficeId: 'off-diet-saru', RecipientName: 'DIET Saru', Status: 'Received', ReceivedAt: isoDaysFromToday(-1), RepliedAt: '' },
@@ -388,7 +388,7 @@
       Subject: 'Expediting Pending NIPUN Bharat Assessment Submissions',
       AddresseeText: 'Shri/Smt. Block Project Officer,\nEducation Block Salooni & Pangi, Distt. Chamba (H.P.)',
       CopyToText: '1. Deputy Director Elementary Education, Chamba (for information).\n2. FLN Coordinator, DIET Saru.',
-      BodyText: 'Dear Shri/Smt.,\n\nI am writing to draw your personal attention to the pending submission of Grade 1–3 FLN baseline sheets from your block, despite our earlier circular dated six days ago.\n\nSince the consolidated district report must be sent to the State Project Office, Shimla this week, I shall be grateful if you could ensure the verified sheets are uploaded via PatraSetu by tomorrow evening.\n\nWith regards,\nYours sincerely,',
+      BodyText: 'Dear Shri/Smt.,\n\nI am writing to draw your personal attention to the pending submission of Grade 1–3 FLN baseline sheets from your block, despite our earlier circular dated six days ago.\n\nSince the consolidated district report must be sent to the State Project Office, Shimla this week, I shall be grateful if you could ensure the verified sheets are uploaded via DakMitra by tomorrow evening.\n\nWith regards,\nYours sincerely,',
       SignatoryName: 'Atul Kumar Mahajan',
       SignatoryDesignation: 'District Project Officer-cum-Deputy Director (Quality)',
       Status: 'Pending Approval',
@@ -398,7 +398,7 @@
     }
   ];
 
-  window.PATRASETU_DEMO = {
+  window.DAKMITRA_DEMO = {
     offices,
     interventions,
     people,

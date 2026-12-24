@@ -1,14 +1,14 @@
 'use strict';
 /* =========================================================================
-   PatraSetu — Unified Frontend Application (Demo Mode + Live Apps Script)
+   DakMitra — Unified Frontend Application (Demo Mode + Live Apps Script)
    When site-config.js API_URL is blank, all actions persist in localStorage.
    When API_URL is set, every form calls the live Google Sheets Apps Script API.
    ========================================================================= */
 
 (function () {
-  const CFG = window.PATRASETU_CONFIG || {};
+  const CFG = window.DAKMITRA_CONFIG || {};
   const IS_DEMO = !CFG.API_URL;
-  const SESSION_KEY = 'patrasetu-live-session-v1';
+  const SESSION_KEY = 'dakmitra-live-session-v1';
   const FORMATS = ['Letter', 'Office Memorandum', 'Office Order', 'D.O. Letter', 'U.O. Note', 'Endorsement'];
   const PRIORITIES = ['Most Immediate', 'Immediate', 'Urgent', 'Time-bound', 'Ordinary'];
   const INWARD_MODES = ['Email', 'Post', 'By hand', 'WhatsApp/Digital', 'Fax', 'Other'];
@@ -170,7 +170,7 @@
       const raw = localStorage.getItem(CFG.STORAGE_KEY);
       if (raw) return JSON.parse(raw);
     } catch (e) { /* ignore */ }
-    return JSON.parse(JSON.stringify(window.PATRASETU_DEMO));
+    return JSON.parse(JSON.stringify(window.DAKMITRA_DEMO));
   }
   function persistDemo() {
     if (!IS_DEMO) return;
@@ -567,7 +567,7 @@
               <div><strong>${esc(rcp.RecipientName)}</strong> · <span class="mono tiny">${esc(out.DispatchNo)}</span><div class="tiny muted">${esc(out.Subject)}</div></div>
               <div style="display:flex;gap:6px;align-items:center">
                 ${statusBadge(rcp.Status, true)}
-                <a class="btn btn-secondary btn-xs" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(`Reminder: Please update status/reply for ${out.DispatchNo} — ${out.Subject} (Due ${fmtDate(out.ReplyDueDate)}). PatraSetu.`)}">Remind</a>
+                <a class="btn btn-secondary btn-xs" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(`Reminder: Please update status/reply for ${out.DispatchNo} — ${out.Subject} (Due ${fmtDate(out.ReplyDueDate)}). DakMitra.`)}">Remind</a>
               </div>
             </div>`).join('')}</div>` : '<p class="small muted">No overdue replies from recipient offices.</p>'}
         </section>
@@ -703,7 +703,7 @@
     $('inwCsvBtn').addEventListener('click', () => {
       const offCode = (activeOffice() || {}).Code || 'office';
       downloadCsv(
-        `PatraSetu_Inward_${offCode}_${todayIso()}.csv`,
+        `DakMitra_Inward_${offCode}_${todayIso()}.csv`,
         ['Diary No.', 'Received Date', 'Mode', 'Sender', 'Letter No.', 'Subject', 'Intervention', 'Priority', 'Visibility', 'OCR Verified By'],
         rows.map((r) => [r.DiaryNo, r.ReceivedDate, r.Mode, r.SenderOffice || r.SenderName, r.LetterNo, r.Subject, intName(r.InterventionId), r.Priority, r.Visibility, r.OcrReviewedBy])
       );
@@ -876,7 +876,7 @@
                 <div><strong>${esc(r.RecipientName)}</strong>${r.ReplyNote ? `<div class="tiny muted">${esc(r.ReplyNote)}</div>` : ''}</div>
                 <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
                   ${statusBadge(r.Status, ov)}
-                  ${ov ? `<a class="btn btn-ghost btn-xs" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(`Reminder: ${o.DispatchNo} — ${o.Subject} (Due ${fmtDate(o.ReplyDueDate)}). Please update in PatraSetu.`)}">WhatsApp</a>` : ''}
+                  ${ov ? `<a class="btn btn-ghost btn-xs" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(`Reminder: ${o.DispatchNo} — ${o.Subject} (Due ${fmtDate(o.ReplyDueDate)}). Please update in DakMitra.`)}">WhatsApp</a>` : ''}
                   <select class="filter-select" style="height:28px;font-size:11.5px;padding:0 6px" data-rcp-status="${esc(o.DispatchId)}|${esc(r.RowId)}" aria-label="Update status for ${esc(r.RecipientName)}">
                     ${RECIPIENT_STATUSES.map((st) => `<option value="${st}"${r.Status === st ? ' selected' : ''}>${st}</option>`).join('')}
                   </select>
@@ -899,7 +899,7 @@
         }
       });
       downloadCsv(
-        `PatraSetu_Outward_${offCode}_${todayIso()}.csv`,
+        `DakMitra_Outward_${offCode}_${todayIso()}.csv`,
         ['Dispatch No.', 'Dispatch Date', 'Format', 'Subject', 'Intervention', 'Reply Due', 'Recipient Office', 'Status', 'Reply Note'],
         csvRows
       );
@@ -1075,10 +1075,10 @@
   /* -------------------- View 6: AI Draft & Coloured Letterhead PDF -------------------- */
   function sampleDraftText(fmt, subj, addr) {
     const map = {
-      'Letter': `From:\n${activeOffice().LetterheadTitle}\n\nTo:\n${addr}\n\nSubject: ${subj}\n\nSir/Madam,\n\n1. With reference to the subject cited above, action is required on priority basis.\n2. You are requested to submit the compliance note along with supporting scanned documents through PatraSetu.\n\nYours faithfully,`,
+      'Letter': `From:\n${activeOffice().LetterheadTitle}\n\nTo:\n${addr}\n\nSubject: ${subj}\n\nSir/Madam,\n\n1. With reference to the subject cited above, action is required on priority basis.\n2. You are requested to submit the compliance note along with supporting scanned documents through DakMitra.\n\nYours faithfully,`,
       'Office Memorandum': `Subject: ${subj}\n\nThe undersigned is directed to state that all concerned officials are requested to review the matter and submit concise comments to this office within the stipulated timeline.\n\nAll heads of branches/interventions shall ensure strict adherence.`,
       'Office Order': `Consequent upon administrative requirements, it is hereby ordered that the work relating to "${subj}" shall be coordinated by the concerned officer/assistant with immediate effect.\n\nThese orders shall come into force immediately.`,
-      'D.O. Letter': `Dear Shri/Smt.,\n\nI am writing personally regarding "${subj}". Your prompt intervention will help the district office compile verified records on time.\n\nI shall be grateful if the required report is shared by return via PatraSetu.\n\nWith warm regards,\nYours sincerely,`,
+      'D.O. Letter': `Dear Shri/Smt.,\n\nI am writing personally regarding "${subj}". Your prompt intervention will help the district office compile verified records on time.\n\nI shall be grateful if the required report is shared by return via DakMitra.\n\nWith warm regards,\nYours sincerely,`,
       'U.O. Note': `Subject: ${subj}\n\nThe file/proposal on the subject noted above is referred for perusal, factual verification, and concurrence of the concerned branch before placing before the competent authority.\n\nEarly return of the note is requested.`,
       'Endorsement': `Copy forwarded to the under-mentioned offices for information and necessary action with reference to "${subj}":\n\n1. All BPOs & BEEOs, District Chamba (H.P.)\n2. Concerned Intervention Coordinator, DIET Saru.`
     };
@@ -1527,9 +1527,9 @@
     $('otpStepEmail').hidden = false;
     $('otpStepCode').hidden = true;
     $('demoLoginHint').textContent = IS_DEMO
-      ? 'Demo mode: use demo@patrasetu.in (belongs to both DPO Chamba & DIET Saru!) or any listed email.'
+      ? 'Demo mode: use demo@dakmitra.in (belongs to both DPO Chamba & DIET Saru!) or any listed email.'
       : '';
-    if (IS_DEMO) $('loginEmail').value = 'demo@patrasetu.in';
+    if (IS_DEMO) $('loginEmail').value = 'demo@dakmitra.in';
     $('authModal').hidden = false;
     $('loginEmail').focus();
   }
@@ -1545,7 +1545,7 @@
       try {
         if (IS_DEMO) {
           const person = (state.data.people || []).find((p) => p.Email.toLowerCase() === email);
-          if (!person) throw new Error('Email not found. Try demo@patrasetu.in.');
+          if (!person) throw new Error('Email not found. Try demo@dakmitra.in.');
           state.demoOtpCode = String(Math.floor(100000 + Math.random() * 900000));
           $('otpTargetEmail').textContent = email;
           $('loginOtp').value = state.demoOtpCode;
@@ -1635,7 +1635,7 @@
       const doc = publicDocuments().find((d) => d.id === wa.dataset.waShare);
       if (doc) {
         const url = `${location.origin}${location.pathname}?doc=${encodeURIComponent(doc.id)}`;
-        window.open(`https://wa.me/?text=${encodeURIComponent(`${doc.title}\n${doc.serial} · PatraSetu\n${url}`)}`, '_blank', 'noopener');
+        window.open(`https://wa.me/?text=${encodeURIComponent(`${doc.title}\n${doc.serial} · DakMitra\n${url}`)}`, '_blank', 'noopener');
       }
       return;
     }

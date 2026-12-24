@@ -1,5 +1,5 @@
 /**
- * PatraSetu — Core Helpers
+ * DakMitra — Core Helpers
  * Re-entrant script locking, crypto/OTP utilities, safe URL guards,
  * HTML escaping, and Asia/Kolkata date calculations.
  */

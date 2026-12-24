@@ -1,5 +1,5 @@
 /**
- * PatraSetu — Web App Entry Points (doGet / doPost) & Trigger Setup
+ * DakMitra — Web App Entry Points (doGet / doPost) & Trigger Setup
  *
  * All frontend POST calls use Content-Type: text/plain;charset=utf-8 so
  * browsers treat them as simple requests without CORS preflight.
@@ -31,10 +31,10 @@ function doGet(e) {
     return HtmlService.createHtmlOutput(
       '<meta name="viewport" content="width=device-width,initial-scale=1">' +
       '<body style="font-family:system-ui,sans-serif;padding:40px;background:#f6f4ef;color:#132a2e">' +
-      '<h1>PatraSetu API</h1>' +
-      '<p>This endpoint serves the PatraSetu web app for Samagra Shiksha / DIET Saru, Chamba.</p>' +
+      '<h1>DakMitra API</h1>' +
+      '<p>This endpoint serves the DakMitra web app for Samagra Shiksha / DIET Saru, Chamba.</p>' +
       '</body>'
-    ).setTitle('PatraSetu API');
+    ).setTitle('DakMitra API');
   } catch (err) {
     return jsonOutput_({ ok: false, error: cleanError_(err) });
   }

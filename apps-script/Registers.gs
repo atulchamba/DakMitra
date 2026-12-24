@@ -1,5 +1,5 @@
 /**
- * PatraSetu — Core Registers, Verbal Directions, Dispatch Tracking & Unified Search
+ * DakMitra — Core Registers, Verbal Directions, Dispatch Tracking & Unified Search
  *
  * Every office maintains its own isolated:
  * - Inward (Diary) Register (manual Diary No., duplicate blocked per Office + Year)

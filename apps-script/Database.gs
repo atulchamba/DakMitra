@@ -1,5 +1,5 @@
 /**
- * PatraSetu — Google Sheets Database Layer & Workspace Bootstrapper
+ * DakMitra — Google Sheets Database Layer & Workspace Bootstrapper
  *
  * Run initializeWorkspace() ONCE from the Apps Script editor after creating
  * the project. It creates (or reuses) the master spreadsheet and Drive folder
@@ -72,7 +72,7 @@ function initializeWorkspace() {
     if (existingRoot) {
       rootFolder = DriveApp.getFolderById(existingRoot);
     } else {
-      rootFolder = DriveApp.createFolder('PatraSetu — ' + APP_CONFIG.DISTRICT);
+      rootFolder = DriveApp.createFolder('DakMitra — ' + APP_CONFIG.DISTRICT);
       setProp_('ROOT_FOLDER_ID', rootFolder.getId());
     }
     const folders = {
@@ -90,7 +90,7 @@ function initializeWorkspace() {
     if (existingDb) {
       ss = SpreadsheetApp.openById(existingDb);
     } else {
-      ss = SpreadsheetApp.create('PatraSetu Database — ' + APP_CONFIG.DISTRICT);
+      ss = SpreadsheetApp.create('DakMitra Database — ' + APP_CONFIG.DISTRICT);
       DriveApp.getFileById(ss.getId()).moveTo(rootFolder);
       setProp_('DATABASE_ID', ss.getId());
     }
@@ -174,8 +174,8 @@ function initializeWorkspace() {
       }
     });
 
-    logAudit_(ownerEmail, 'off-dpo-chamba', 'WORKSPACE_INIT', 'System', ss.getId(), 'Initialized PatraSetu workspace');
-    Logger.log('PatraSetu ready! Database: ' + ss.getUrl());
+    logAudit_(ownerEmail, 'off-dpo-chamba', 'WORKSPACE_INIT', 'System', ss.getId(), 'Initialized DakMitra workspace');
+    Logger.log('DakMitra ready! Database: ' + ss.getUrl());
     Logger.log('Root Drive folder: ' + rootFolder.getUrl());
     return { databaseUrl: ss.getUrl(), rootFolderUrl: rootFolder.getUrl(), ownerEmail: ownerEmail };
   });

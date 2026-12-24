@@ -14,7 +14,7 @@ on:
         default: false
 
 concurrency:
-  group: patrasetu-apps-script-sync
+  group: dakmitra-apps-script-sync
   cancel-in-progress: false
 
 jobs:
@@ -49,7 +49,7 @@ jobs:
             echo "::error::Missing DEPLOYMENT_ID repository variable."
             exit 1
           fi
-          clasp create-deployment --deploymentId "$DEPLOYMENT_ID" --description "PatraSetu ${GITHUB_SHA::7}"
+          clasp create-deployment --deploymentId "$DEPLOYMENT_ID" --description "DakMitra ${GITHUB_SHA::7}"
       - name: Cleanup credentials
         if: always()
         run: rm -f "$HOME/.clasprc.json"

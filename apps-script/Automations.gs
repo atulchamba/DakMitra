@@ -1,5 +1,5 @@
 /**
- * PatraSetu — Scheduled Automations (Reminders, Drive Inbox OCR, Nightly Backup)
+ * DakMitra — Scheduled Automations (Reminders, Drive Inbox OCR, Nightly Backup)
  *
  * Run installAllTriggers() once from the Apps Script editor after
  * initializeWorkspace() to enable all three background jobs safely.
@@ -55,7 +55,7 @@ function sendDailyRemindersDigest() {
       if (!emails.length) return;
 
       const lines = [
-        'PatraSetu Daily Action Digest — ' + (office.ShortName || office.OfficeName),
+        'DakMitra Daily Action Digest — ' + (office.ShortName || office.OfficeName),
         'Date: ' + formatDateDisplay_(todayDateIso_()),
         ''
       ];
@@ -82,11 +82,11 @@ function sendDailyRemindersDigest() {
         });
         lines.push('');
       }
-      lines.push('Open PatraSetu to update statuses.');
+      lines.push('Open DakMitra to update statuses.');
 
       MailApp.sendEmail({
         to: emails.join(','),
-        subject: 'PatraSetu Digest · ' + (office.ShortName || office.OfficeName) + ' (' + overdueOut.length + ' overdue, ' + openVerbal.length + ' verbal)',
+        subject: 'DakMitra Digest · ' + (office.ShortName || office.OfficeName) + ' (' + overdueOut.length + ' overdue, ' + openVerbal.length + ' verbal)',
         body: lines.join('\n')
       });
       sentCount++;
@@ -198,7 +198,7 @@ function runNightlyBackup() {
 
   // Copy master spreadsheet cleanly
   const dbFile = DriveApp.getFileById(dbId);
-  const copyName = 'PatraSetu_DB_' + stamp;
+  const copyName = 'DakMitra_DB_' + stamp;
   const existing = dayFolder.getFilesByName(copyName);
   if (!existing.hasNext()) {
     dbFile.makeCopy(copyName, dayFolder);

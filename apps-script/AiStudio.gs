@@ -1,5 +1,5 @@
 /**
- * PatraSetu — AI Studio (Gemini OCR Pre-Fill, Official Format Drafting & Letterhead PDF)
+ * DakMitra — AI Studio (Gemini OCR Pre-Fill, Official Format Drafting & Letterhead PDF)
  *
  * Human-in-the-loop by design:
  * 1. OCR pre-fills details from a scan/PDF — a person reviews and saves.

@@ -1,5 +1,5 @@
 /**
- * PatraSetu — UTF-8-Safe Chunked Cache & Atomic Warm-Up
+ * DakMitra — UTF-8-Safe Chunked Cache & Atomic Warm-Up
  *
  * Improvements built in from day one:
  * - Splits JSON into 25,000-character chunks (safe for 3-byte Devanagari text under 100 KB).
