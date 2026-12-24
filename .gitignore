@@ -1,0 +1,11 @@
+# Never commit Google/clasp credentials or local script bindings
+.clasp.json
+.clasprc.json
+*.env
+.env.*
+
+# OS / editor artifacts
+.DS_Store
+Thumbs.db
+*.swp
+node_modules/

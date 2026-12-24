@@ -1,0 +1,1795 @@
+'use strict';
+/* =========================================================================
+   PatraSetu — Unified Frontend Application (Demo Mode + Live Apps Script)
+   When site-config.js API_URL is blank, all actions persist in localStorage.
+   When API_URL is set, every form calls the live Google Sheets Apps Script API.
+   ========================================================================= */
+
+(function () {
+  const CFG = window.PATRASETU_CONFIG || {};
+  const IS_DEMO = !CFG.API_URL;
+  const SESSION_KEY = 'patrasetu-live-session-v1';
+  const FORMATS = ['Letter', 'Office Memorandum', 'Office Order', 'D.O. Letter', 'U.O. Note', 'Endorsement'];
+  const PRIORITIES = ['Most Immediate', 'Immediate', 'Urgent', 'Time-bound', 'Ordinary'];
+  const INWARD_MODES = ['Email', 'Post', 'By hand', 'WhatsApp/Digital', 'Fax', 'Other'];
+  const RECIPIENT_STATUSES = ['Sent', 'Received', 'Replied', 'Accepted', 'Returned'];
+  const ROLES = ['Clerk', 'Coordinator', 'Assistant', 'Officer', 'Admin'];
+
+  const state = {
+    view: 'public',
+    session: null,
+    user: null,
+    activeOfficeId: 'off-dpo-chamba',
+    memberships: [],
+    data: null,
+    publicDocsLive: null,
+    stamp: '',
+    pollTimer: null,
+    searchResultsLive: null,
+    publicFilter: { q: '', office: '', format: '', intervention: '', layout: 'grid', limit: CFG.PAGE_SIZE || 12 },
+    ocrDraft: null,
+    outwardPrefill: { draftId: '', subject: '', format: 'Letter', interventionId: '', bodyText: '', addresseeText: '', copyToText: '' },
+    draftForm: {
+      format: 'Letter',
+      subject: '',
+      interventionId: '',
+      addresseeText: 'All Block Project Officers (BPOs) & BEEOs,\nDistrict Chamba (H.P.)',
+      copyToText: '1. Deputy Director Elementary Education, Chamba (for information).\n2. Principal, DIET Saru.',
+      keyPoints: '',
+      bodyText: '',
+      signatoryName: '',
+      signatoryDesignation: '',
+      draftId: '',
+      status: ''
+    },
+    searchQuery: { q: '', from: '', to: '', recordType: '', interventionId: '' },
+    demoOtpCode: ''
+  };
+
+  /* -------------------- Utilities -------------------- */
+  function $(id) { return document.getElementById(id); }
+  function esc(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[c]));
+  }
+  function todayIso() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+  function addDays(n) {
+    const d = new Date();
+    d.setDate(d.getDate() + n);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+  function fmtDate(iso) {
+    if (!iso) return '';
+    const d = new Date(String(iso).length === 10 ? iso + 'T12:00:00' : iso);
+    return Number.isNaN(d.getTime()) ? String(iso) : d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+  }
+  function isOverdue(dueIso, status, closed) {
+    if (!dueIso || (closed || ['Accepted', 'Done', 'Converted']).includes(status)) return false;
+    return String(dueIso).slice(0, 10) < todayIso();
+  }
+  function safeUrl(u) {
+    const s = String(u || '').trim();
+    if (s === '#demo-preview') return s;
+    return /^https:\/\/[^\s"'<>]+$/i.test(s) ? s : '';
+  }
+  function normNo(s) { return String(s || '').trim().toUpperCase().replace(/\s+/g, ' '); }
+  function toast(msg) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.hidden = false;
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => { el.hidden = true; }, 3400);
+  }
+  function readFileAsBase64(file) {
+    return new Promise((resolve, reject) => {
+      if (!file) { resolve(null); return; }
+      if (file.size > 10 * 1024 * 1024) { reject(new Error('File exceeds the 10 MB limit.')); return; }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = String(reader.result || '');
+        resolve({ name: file.name, mimeType: file.type || 'application/octet-stream', base64: result.split(',')[1] || result });
+      };
+      reader.onerror = () => reject(new Error('Could not read the selected file.'));
+      reader.readAsDataURL(file);
+    });
+  }
+  async function withBusy(btn, fn) {
+    const prev = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = 'Working…'; }
+    try { return await fn(); }
+    finally { if (btn) { btn.disabled = false; btn.textContent = prev; } }
+  }
+  function officeById(id) {
+    return (state.data.offices || []).find((o) => o.OfficeId === id) || (state.data.offices || [])[0];
+  }
+  function activeOffice() { return officeById(state.activeOfficeId); }
+  function intName(id) {
+    const x = (state.data.interventions || []).find((i) => i.InterventionId === id);
+    return x ? x.Name : '';
+  }
+  function officeInts() {
+    return (state.data.interventions || []).filter((i) => i.OfficeId === state.activeOfficeId);
+  }
+  function statusBadge(st, overdue) {
+    if (overdue) return `<span class="badge b-danger">Overdue · ${esc(st)}</span>`;
+    const map = {
+      'Accepted': 'b-sage', 'Done': 'b-sage', 'Approved': 'b-sage', 'Dispatched': 'b-sage',
+      'Replied': 'b-info', 'Received': 'b-info', 'In Action': 'b-info',
+      'Returned': 'b-seal', 'Needs Review': 'b-amber', 'Pending Approval': 'b-amber',
+      'Sent': 'b-neutral', 'Logged': 'b-neutral', 'Open': 'b-amber'
+    };
+    return `<span class="badge ${map[st] || 'b-neutral'}">${esc(st || 'Logged')}</span>`;
+  }
+  function buildSnippet(text, terms) {
+    const s = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!s) return '';
+    if (!terms || !terms.length) return s.slice(0, 220);
+    const lower = s.toLowerCase();
+    const hit = terms.map((t) => lower.indexOf(t)).filter((i) => i !== -1).sort((a, b) => a - b)[0];
+    if (hit === undefined) return s.slice(0, 220);
+    const start = Math.max(0, hit - 60);
+    const end = Math.min(s.length, hit + 160);
+    return (start > 0 ? '…' : '') + s.slice(start, end) + (end < s.length ? '…' : '');
+  }
+  function highlightSnippet(text, terms) {
+    let out = esc(text || '');
+    (terms || []).filter((t) => t.length > 1).forEach((term) => {
+      const safe = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      out = out.replace(new RegExp(`(${safe})`, 'gi'), '<mark class="ocr-hit">$1</mark>');
+    });
+    return out;
+  }
+  function csvCell(v) {
+    let s = String(v == null ? '' : v);
+    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; // prevent Excel/Sheets formula injection
+    return '"' + s.replace(/"/g, '""') + '"';
+  }
+  function downloadCsv(filename, headers, rows) {
+    const csv = [headers.map(csvCell).join(',')].concat(
+      rows.map((r) => r.map(csvCell).join(','))
+    ).join('\r\n');
+    const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' }); // BOM preserves Hindi Devanagari in Excel
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast(`Exported ${filename}`);
+  }
+
+  /* -------------------- Storage & API Layer -------------------- */
+  function loadDemoState() {
+    try {
+      const raw = localStorage.getItem(CFG.STORAGE_KEY);
+      if (raw) return JSON.parse(raw);
+    } catch (e) { /* ignore */ }
+    return JSON.parse(JSON.stringify(window.PATRASETU_DEMO));
+  }
+  function persistDemo() {
+    if (!IS_DEMO) return;
+    try { localStorage.setItem(CFG.STORAGE_KEY, JSON.stringify(state.data)); } catch (e) { /* ignore */ }
+  }
+  function saveLiveSession() {
+    try {
+      if (state.session) sessionStorage.setItem(SESSION_KEY, state.session);
+      else sessionStorage.removeItem(SESSION_KEY);
+    } catch (e) { /* ignore */ }
+  }
+  function readLiveSession() {
+    try { return sessionStorage.getItem(SESSION_KEY) || ''; } catch (e) { return ''; }
+  }
+  function clearLiveSession() {
+    stopPolling();
+    state.session = null;
+    state.user = null;
+    state.memberships = [];
+    saveLiveSession();
+  }
+
+  async function apiCall(action, payload) {
+    const res = await fetch(CFG.API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // avoids CORS preflight on Apps Script
+      body: JSON.stringify({ action, session: state.session, payload: payload || {} })
+    });
+    let json;
+    try { json = JSON.parse(await res.text()); }
+    catch (e) { throw new Error('Server response could not be parsed. Please retry.'); }
+    if (!json || !json.ok) {
+      const msg = (json && json.error) || 'Request failed.';
+      if (/session has (ended|expired)|daily session limit/i.test(msg) && action !== 'auth.verifyOtp') {
+        clearLiveSession();
+        state.view = 'public';
+        renderAll();
+        openAuthModal();
+      }
+      throw new Error(msg);
+    }
+    return json.result;
+  }
+
+  async function loadPublicFeedLive() {
+    try {
+      const cached = localStorage.getItem(CFG.PUBLIC_CACHE_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (parsed && Array.isArray(parsed.documents)) {
+          state.publicDocsLive = parsed.documents;
+          if (state.view === 'public') renderPublic();
+        }
+      }
+    } catch (e) { /* ignore */ }
+    try {
+      const res = await fetch(`${CFG.API_URL}?action=public`, { cache: 'no-store' });
+      const data = JSON.parse(await res.text());
+      if (data && data.ok && Array.isArray(data.documents)) {
+        state.publicDocsLive = data.documents;
+        try { localStorage.setItem(CFG.PUBLIC_CACHE_KEY, JSON.stringify(data)); } catch (e) { /* ignore */ }
+        if (state.view === 'public') renderPublic();
+      }
+    } catch (err) {
+      if (!state.publicDocsLive) toast('Could not reach server. Showing available offline view.');
+    }
+  }
+
+  async function refreshWorkspaceLive() {
+    const boot = await apiCall('workspace.bootstrap', {});
+    state.stamp = boot.stamp || '';
+    state.user = boot.user;
+    state.memberships = boot.memberships || [];
+    state.activeOfficeId = (boot.activeOffice && boot.activeOffice.officeId) || state.activeOfficeId;
+    state.data = {
+      offices: boot.offices || [],
+      officeStaff: boot.officeStaff || [],
+      people: (boot.officeStaff || []).map((s) => ({
+        PersonId: s.personId, FullName: s.fullName, Email: s.email, Phone: s.phone,
+        Role: s.role, Designation: s.title, OfficeIds: [state.activeOfficeId]
+      })),
+      interventions: boot.interventions || [],
+      categories: boot.categories || [],
+      inward: boot.inward || [],
+      outward: boot.outward || [],
+      incomingDispatches: boot.incomingDispatches || [],
+      verbal: boot.verbal || [],
+      drafts: boot.drafts || []
+    };
+  }
+
+  function startPolling() {
+    stopPolling();
+    if (IS_DEMO || !state.session) return;
+    state.pollTimer = setInterval(async () => {
+      if (!state.session || document.hidden) return;
+      try {
+        const res = await apiCall('sync.stamp', {});
+        if (res && res.stamp && res.stamp !== state.stamp) {
+          await refreshWorkspaceLive();
+          renderNav();
+          if (['desk', 'inward', 'outward', 'verbal'].includes(state.view)) renderView();
+        }
+      } catch (e) { /* non-fatal background check */ }
+    }, 30000);
+  }
+  function stopPolling() {
+    if (state.pollTimer) { clearInterval(state.pollTimer); state.pollTimer = null; }
+  }
+
+  /* -------------------- Public Feed Projection -------------------- */
+  function publicDocuments() {
+    if (!IS_DEMO && Array.isArray(state.publicDocsLive)) {
+      return state.publicDocsLive.map((d) => ({
+        id: d.id, serial: d.serial, title: d.title, office: d.office,
+        format: d.format, intervention: d.intervention,
+        dateIso: d.issueDateIso, dateLabel: d.issueDate || fmtDate(d.issueDateIso),
+        refNo: d.refNo, summary: d.summary, bodyText: d.summary,
+        url: d.viewUrl || '', downloadUrl: d.downloadUrl || ''
+      }));
+    }
+    const items = [];
+    (state.data.outward || []).filter((o) => o.Visibility === 'Public').forEach((o) => {
+      items.push({
+        id: o.DispatchId, serial: o.DispatchNo, title: o.Subject,
+        office: (officeById(o.OfficeId) || {}).ShortName || o.OfficeId,
+        format: o.Format, intervention: intName(o.InterventionId),
+        dateIso: o.DispatchDate, dateLabel: fmtDate(o.DispatchDate),
+        refNo: o.RefNo, summary: o.Summary || o.BodyText, bodyText: o.BodyText,
+        url: o.PdfUrl || '#demo-preview', downloadUrl: ''
+      });
+    });
+    (state.data.inward || []).filter((r) => r.Visibility === 'Public').forEach((r) => {
+      items.push({
+        id: r.EntryId, serial: r.DiaryNo, title: r.Subject,
+        office: (officeById(r.OfficeId) || {}).ShortName || r.OfficeId,
+        format: 'Circular', intervention: intName(r.InterventionId),
+        dateIso: r.LetterDate || r.ReceivedDate, dateLabel: fmtDate(r.LetterDate || r.ReceivedDate),
+        refNo: r.LetterNo, summary: r.Remarks || r.ExtractedText, bodyText: r.ExtractedText,
+        url: r.FileUrl || '#demo-preview', downloadUrl: ''
+      });
+    });
+    return items.sort((a, b) => String(b.dateIso || '').localeCompare(String(a.dateIso || '')));
+  }
+
+  function incomingForActiveOffice() {
+    if (!IS_DEMO && Array.isArray(state.data.incomingDispatches)) return state.data.incomingDispatches;
+    const rows = [];
+    (state.data.outward || []).forEach((o) => {
+      (o.recipients || []).forEach((r) => {
+        if (r.RecipientOfficeId === state.activeOfficeId) {
+          rows.push({
+            rowId: r.RowId, dispatchId: o.DispatchId, senderOfficeId: o.OfficeId,
+            dispatchNo: o.DispatchNo, dispatchDate: o.DispatchDate, format: o.Format,
+            subject: o.Subject, replyDueDate: o.ReplyDueDate, status: r.Status,
+            overdue: isOverdue(o.ReplyDueDate, r.Status, ['Accepted', 'Replied'])
+          });
+        }
+      });
+    });
+    return rows;
+  }
+
+  /* -------------------- Navigation Chrome -------------------- */
+  function countsForOffice() {
+    const oid = state.activeOfficeId;
+    const overdueOut = (state.data.outward || [])
+      .filter((o) => o.OfficeId === oid)
+      .reduce((sum, o) => sum + (o.recipients || []).filter((r) => isOverdue(o.ReplyDueDate, r.Status, ['Accepted'])).length, 0);
+    const openVerbal = (state.data.verbal || []).filter((v) => v.OfficeId === oid && v.Status === 'Open').length;
+    const reviewInward = (state.data.inward || []).filter((i) => i.OfficeId === oid && !i.OcrReviewedBy).length;
+    const pendingDrafts = (state.data.drafts || []).filter((d) => d.OfficeId === oid && d.Status === 'Pending Approval').length;
+    return { overdueOut, openVerbal, reviewInward, pendingDrafts };
+  }
+
+  function renderNav() {
+    const loggedIn = !!state.user;
+    const c = countsForOffice();
+    const items = loggedIn ? [
+      { section: 'Office Desk' },
+      { id: 'desk', label: 'Today Desk', ico: '◫', badge: c.overdueOut || '', alert: !!c.overdueOut },
+      { id: 'inward', label: 'Inward Diary', ico: '↙', badge: c.reviewInward || '' },
+      { id: 'outward', label: 'Outward Dispatch', ico: '↗', badge: c.overdueOut || '', alert: !!c.overdueOut },
+      { id: 'verbal', label: 'Verbal Directions', ico: '◔', badge: c.openVerbal || '' },
+      { section: 'Drafting & Archive' },
+      { id: 'draft', label: 'AI Draft & Letterhead', ico: '✎', badge: c.pendingDrafts || '' },
+      { id: 'search', label: 'Search Scans', ico: '⌕' },
+      { id: 'admin', label: 'Offices & Admin', ico: '⚙' },
+      { section: 'Public' },
+      { id: 'public', label: 'Public Circulars', ico: '◎' }
+    ] : [
+      { section: 'Portal' },
+      { id: 'public', label: 'Public Circulars', ico: '◎' },
+      { id: 'search', label: 'Quick Search', ico: '⌕' }
+    ];
+
+    $('sideNav').innerHTML = items.map((it) => {
+      if (it.section) return `<div class="rail-section">${esc(it.section)}</div>`;
+      return `<button type="button" class="nav-item${state.view === it.id ? ' active' : ''}" data-nav="${it.id}">
+        <span class="nav-item-label"><span>${it.ico}</span><span>${esc(it.label)}</span></span>
+        ${it.badge ? `<span class="nav-count${it.alert ? ' alert' : ''}">${it.badge}</span>` : ''}
+      </button>`;
+    }).join('');
+
+    const mob = loggedIn
+      ? [
+          { id: 'desk', label: 'Desk', ico: '◫' },
+          { id: 'inward', label: 'Inward', ico: '↙' },
+          { id: 'verbal', label: 'Verbal', ico: '◔' },
+          { id: 'outward', label: 'Outward', ico: '↗' },
+          { id: 'draft', label: 'Draft', ico: '✎' }
+        ]
+      : [
+          { id: 'public', label: 'Circulars', ico: '◎' },
+          { id: 'search', label: 'Search', ico: '⌕' },
+          { id: '_signin', label: 'Sign in', ico: '⎆' }
+        ];
+    $('bottomNav').style.gridTemplateColumns = `repeat(${mob.length}, 1fr)`;
+    $('bottomNav').innerHTML = mob.map((m) =>
+      `<button type="button" class="bnav-btn${state.view === m.id ? ' active' : ''}" data-nav="${m.id}">
+        <span class="ico" aria-hidden="true">${m.ico}</span><span>${esc(m.label)}</span>
+      </button>`
+    ).join('');
+
+    const sw = $('officeSwitcher');
+    if (loggedIn && state.memberships.length) {
+      sw.hidden = false;
+      sw.innerHTML = state.memberships.map((m) =>
+        `<option value="${esc(m.officeId)}"${m.officeId === state.activeOfficeId ? ' selected' : ''}>${esc(m.shortName)} (${esc(m.role)})</option>`
+      ).join('');
+    } else {
+      sw.hidden = true;
+    }
+
+    $('authBtn').textContent = loggedIn ? 'Sign out' : 'Sign in (OTP)';
+    $('authBtn').title = loggedIn ? `Signed in as ${state.user.fullName} (${state.user.email})` : 'Sign in with Email OTP';
+    $('authBtn').className = loggedIn ? 'btn btn-secondary btn-sm' : 'btn btn-seal btn-sm';
+    $('modeBadge').textContent = IS_DEMO ? 'Demo' : 'Live';
+  }
+
+  /* -------------------- View 1: Public Circulars -------------------- */
+  function renderPublic() {
+    const all = publicDocuments();
+    const offices = Array.from(new Set(all.map((d) => d.office).filter(Boolean))).sort();
+    const formats = Array.from(new Set(all.map((d) => d.format).filter(Boolean))).sort();
+    const ints = Array.from(new Set(all.map((d) => d.intervention).filter(Boolean))).sort();
+    const pf = state.publicFilter;
+    const words = pf.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+
+    const filtered = all.filter((d) => {
+      if (pf.office && d.office !== pf.office) return false;
+      if (pf.format && d.format !== pf.format) return false;
+      if (pf.intervention && d.intervention !== pf.intervention) return false;
+      if (words.length) {
+        const hay = [d.serial, d.title, d.office, d.format, d.intervention, d.refNo, d.summary].join(' ').toLowerCase();
+        if (!words.every((w) => hay.includes(w))) return false;
+      }
+      return true;
+    });
+
+    const visible = filtered.slice(0, pf.limit);
+    const hasFilter = !!(pf.q || pf.office || pf.format || pf.intervention);
+    const officeCount = (state.data.offices || []).length || 32;
+    const intCount = (state.data.interventions || []).length;
+
+    const cardsHtml = pf.layout === 'table'
+      ? `<div class="table-wrap"><table><thead><tr><th>No.</th><th>Date</th><th>Subject</th><th>Office</th><th>Format</th><th>Action</th></tr></thead><tbody>
+          ${visible.map((d) => `<tr>
+            <td class="mono"><strong>${esc(d.serial)}</strong></td>
+            <td class="mono small">${esc(d.dateLabel)}</td>
+            <td><a href="#" data-open-pub="${esc(d.id)}" style="font-weight:600;color:var(--ink);text-decoration:none">${esc(d.title)}</a><div class="tiny muted">${esc(d.refNo)}</div></td>
+            <td>${esc(d.office)}</td>
+            <td><span class="badge b-neutral">${esc(d.format)}</span></td>
+            <td><button type="button" class="btn btn-secondary btn-xs" data-open-pub="${esc(d.id)}">Open</button></td>
+          </tr>`).join('')}
+        </tbody></table></div>`
+      : `<div class="cards-grid">${visible.map((d) => `
+          <article class="doc-card">
+            <div class="doc-card-top">
+              <span class="serial-stamp">${esc(d.serial)}</span>
+              <span class="badge b-neutral">${esc(d.format)}</span>
+            </div>
+            <h3 data-open-pub="${esc(d.id)}">${esc(d.title)}</h3>
+            <div class="doc-meta">
+              <span>${esc(d.office)}</span>
+              ${d.dateLabel ? `<span class="mono">${esc(d.dateLabel)}</span>` : ''}
+              ${d.refNo ? `<span class="mono">${esc(d.refNo)}</span>` : ''}
+            </div>
+            ${d.summary ? `<p class="doc-summary">${esc(d.summary)}</p>` : ''}
+            <div class="doc-actions">
+              <button type="button" class="btn btn-sm" data-open-pub="${esc(d.id)}">View details</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-copy-link="${esc(d.id)}">Copy link</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-wa-share="${esc(d.id)}">WhatsApp</button>
+            </div>
+          </article>`).join('')}</div>`;
+
+    $('mainContent').innerHTML = `
+      <section class="masthead">
+        <div>
+          <h1>Official Circulars &amp; Letters</h1>
+          <p>Samagra Shiksha nodal office at DIET Saru, Chamba, connected with BPO and BEEO offices across 15 education blocks. Search, inspect, copy, or share any published document.</p>
+        </div>
+        <div class="metrics-row">
+          <div class="metric"><div class="metric-val">${all.length}</div><div class="metric-label">Published items</div></div>
+          <div class="metric"><div class="metric-val">${officeCount}</div><div class="metric-label">Pilot offices</div></div>
+          <div class="metric"><div class="metric-val">${intCount}</div><div class="metric-label">Interventions</div></div>
+          <div class="metric"><div class="metric-val">6</div><div class="metric-label">Manual formats</div></div>
+        </div>
+      </section>
+
+      <div class="filter-bar">
+        <div class="filter-row">
+          <div class="search-input-wrap">
+            <span class="search-icon" aria-hidden="true">⌕</span>
+            <input id="pubQ" type="search" value="${esc(pf.q)}" placeholder="Search number, subject, office, ref no., or keyword  (press /)" aria-label="Search circulars">
+          </div>
+          <select id="pubOffice" class="filter-select" aria-label="Filter by office">
+            <option value="">All offices</option>
+            ${offices.map((o) => `<option value="${esc(o)}"${pf.office === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}
+          </select>
+          <select id="pubFormat" class="filter-select" aria-label="Filter by format">
+            <option value="">All formats</option>
+            ${formats.map((f) => `<option value="${esc(f)}"${pf.format === f ? ' selected' : ''}>${esc(f)}</option>`).join('')}
+          </select>
+          <select id="pubInt" class="filter-select" aria-label="Filter by intervention">
+            <option value="">All interventions</option>
+            ${ints.map((x) => `<option value="${esc(x)}"${pf.intervention === x ? ' selected' : ''}>${esc(x)}</option>`).join('')}
+          </select>
+          <button type="button" class="btn btn-secondary btn-sm" id="pubLayoutToggle">${pf.layout === 'grid' ? 'Table view' : 'Card view'}</button>
+          ${hasFilter ? '<button type="button" class="btn btn-ghost btn-sm" id="pubReset">Reset</button>' : ''}
+        </div>
+        <div class="tiny muted">${filtered.length} document${filtered.length === 1 ? '' : 's'} shown</div>
+      </div>
+
+      ${visible.length ? cardsHtml : '<div class="empty-state">No published circulars match your filters.</div>'}
+      ${filtered.length > visible.length ? `<div style="text-align:center;margin-top:16px"><button type="button" class="btn btn-secondary" id="pubLoadMore">Load more (${filtered.length - visible.length} remaining)</button></div>` : ''}
+
+      <section class="faq" style="margin-top:28px">
+        <h2 style="font-size:17px;margin:0 0 10px">Quick Guide</h2>
+        <details><summary>How do office staff sign in?<span>+</span></summary><p>Click <strong>Sign in (OTP)</strong> in the top bar and enter your registered office email. If you belong to multiple offices (e.g., DPO Chamba and DIET Saru), switch between them using the top-bar dropdown without signing in again.</p></details>
+        <details><summary>How does duplicate register-number blocking work?<span>+</span></summary><p>Each office maintains its own Diary (Inward) and Dispatch (Outward) registers. Manual numbers are checked server-side per <em>(Office + Year)</em> so two clerks can never reuse the same number by mistake.</p></details>
+        <details><summary>Are AI OCR and AI drafts auto-published?<span>+</span></summary><p>Never. AI OCR pre-fills details for a clerk to verify before saving, and every AI-drafted letter in the 6 official manual formats requires explicit human approval before a dispatch number or PDF is finalized.</p></details>
+      </section>
+    `;
+
+    $('pubQ').addEventListener('input', (e) => { state.publicFilter.q = e.target.value; renderPublic(); });
+    $('pubOffice').addEventListener('change', (e) => { state.publicFilter.office = e.target.value; renderPublic(); });
+    $('pubFormat').addEventListener('change', (e) => { state.publicFilter.format = e.target.value; renderPublic(); });
+    $('pubInt').addEventListener('change', (e) => { state.publicFilter.intervention = e.target.value; renderPublic(); });
+    $('pubLayoutToggle').addEventListener('click', () => { state.publicFilter.layout = pf.layout === 'grid' ? 'table' : 'grid'; renderPublic(); });
+    if ($('pubReset')) $('pubReset').addEventListener('click', () => { state.publicFilter = { q: '', office: '', format: '', intervention: '', layout: pf.layout, limit: CFG.PAGE_SIZE || 12 }; renderPublic(); });
+    if ($('pubLoadMore')) $('pubLoadMore').addEventListener('click', () => { state.publicFilter.limit += CFG.PAGE_SIZE || 12; renderPublic(); });
+  }
+
+  /* -------------------- View 2: Today Desk -------------------- */
+  function renderDesk() {
+    const off = activeOffice();
+    const oid = state.activeOfficeId;
+    const myVerbal = (state.data.verbal || []).filter((v) => v.OfficeId === oid && v.Status === 'Open');
+    const overdueOut = [];
+    (state.data.outward || []).filter((o) => o.OfficeId === oid).forEach((o) => {
+      (o.recipients || []).forEach((r) => {
+        if (isOverdue(o.ReplyDueDate, r.Status, ['Accepted'])) overdueOut.push({ out: o, rcp: r });
+      });
+    });
+    const needsOcr = (state.data.inward || []).filter((i) => i.OfficeId === oid && !i.OcrReviewedBy);
+    const incoming = incomingForActiveOffice();
+
+    $('mainContent').innerHTML = `
+      <div class="view-head">
+        <div>
+          <h1>${esc(off.ShortName)} · Today Desk</h1>
+          <p>${esc(off.OfficeName)} — minimal-typing workspace for daily dak &amp; verbal directions.</p>
+        </div>
+        <div class="head-actions">
+          <button type="button" class="btn btn-seal btn-sm" data-nav="verbal">+ Verbal Direction</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-nav="inward">+ Scan Inward</button>
+          <button type="button" class="btn btn-sm" data-nav="draft">+ AI Draft</button>
+        </div>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi${overdueOut.length ? ' urgent' : ''}"><div class="kpi-num">${overdueOut.length}</div><div class="kpi-label">Overdue office replies</div></div>
+        <div class="kpi"><div class="kpi-num">${myVerbal.length}</div><div class="kpi-label">Open verbal directions</div></div>
+        <div class="kpi"><div class="kpi-num">${needsOcr.length}</div><div class="kpi-label">OCR scans to verify</div></div>
+        <div class="kpi"><div class="kpi-num">${incoming.length}</div><div class="kpi-label">Dispatches received</div></div>
+      </div>
+
+      <div class="two-col">
+        <section class="panel">
+          <div class="panel-head"><h2>Overdue &amp; Pending Outward Replies</h2><button type="button" class="btn btn-ghost btn-xs" data-nav="outward">View register</button></div>
+          ${overdueOut.length ? `<div class="rcp-list">${overdueOut.map(({ out, rcp }) => `
+            <div class="rcp-row overdue">
+              <div><strong>${esc(rcp.RecipientName)}</strong> · <span class="mono tiny">${esc(out.DispatchNo)}</span><div class="tiny muted">${esc(out.Subject)}</div></div>
+              <div style="display:flex;gap:6px;align-items:center">
+                ${statusBadge(rcp.Status, true)}
+                <a class="btn btn-secondary btn-xs" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(`Reminder: Please update status/reply for ${out.DispatchNo} — ${out.Subject} (Due ${fmtDate(out.ReplyDueDate)}). PatraSetu.`)}">Remind</a>
+              </div>
+            </div>`).join('')}</div>` : '<p class="small muted">No overdue replies from recipient offices.</p>'}
+        </section>
+
+        <section class="panel">
+          <div class="panel-head"><h2>Open Verbal Directions</h2><button type="button" class="btn btn-ghost btn-xs" data-nav="verbal">Add / manage</button></div>
+          ${myVerbal.length ? `<div class="verbal-list">${myVerbal.slice(0, 5).map((v) => `
+            <div class="verbal-row${isOverdue(v.DueDate, v.Status) ? ' overdue' : ''}">
+              <div>
+                <strong>${esc(v.WhoName)}</strong> · <span class="mono tiny">Due ${esc(fmtDate(v.DueDate))}</span>
+                <div class="small" style="margin-top:2px">${esc(v.What)}</div>
+              </div>
+              <button type="button" class="btn btn-sage btn-xs" data-verbal-done="${esc(v.DirectionId)}">Done</button>
+            </div>`).join('')}</div>` : '<p class="small muted">All verbal directions cleared.</p>'}
+        </section>
+      </div>
+
+      ${incoming.length ? `<section class="panel">
+        <div class="panel-head"><h2>Incoming Letters Sent to ${esc(off.ShortName)}</h2></div>
+        <div class="rcp-list">
+          ${incoming.map((inc) => `<div class="rcp-row${inc.overdue ? ' overdue' : ''}">
+            <div>
+              <span class="mono tiny"><strong>${esc(inc.dispatchNo)}</strong></span> · <strong>${esc(inc.subject)}</strong>
+              <div class="tiny muted">From ${esc((officeById(inc.senderOfficeId) || {}).ShortName || inc.senderOfficeId)} · Due ${esc(fmtDate(inc.replyDueDate))}</div>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center">
+              ${statusBadge(inc.status, inc.overdue)}
+              ${inc.status === 'Sent' ? `<button type="button" class="btn btn-secondary btn-xs" data-inc-action="${esc(inc.rowId)}|Received">Mark Received</button>` : ''}
+              ${['Sent', 'Received'].includes(inc.status) ? `<button type="button" class="btn btn-sage btn-xs" data-inc-action="${esc(inc.rowId)}|Replied">Mark Replied</button>` : ''}
+            </div>
+          </div>`).join('')}
+        </div>
+      </section>` : ''}
+    `;
+  }
+
+  /* -------------------- View 3: Inward (Diary) Register -------------------- */
+  function renderInward() {
+    const oid = state.activeOfficeId;
+    const rows = (state.data.inward || []).filter((r) => r.OfficeId === oid);
+    const ocr = state.ocrDraft || {};
+
+    $('mainContent').innerHTML = `
+      <div class="view-head">
+        <div>
+          <h1>Inward (Diary) Register</h1>
+          <p>Manual diary number per office &amp; year — duplicates are blocked automatically. Scans are filed inside the chosen intervention folder.</p>
+        </div>
+        <div class="head-actions">
+          <button type="button" class="btn btn-secondary btn-sm" id="inwCsvBtn">↓ Export CSV</button>
+        </div>
+      </div>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Log Inward Letter</h2>
+          <button type="button" class="btn btn-secondary btn-sm" id="runOcrBtn">${IS_DEMO ? '✦ Demo AI OCR pre-fill' : '✦ Run AI OCR on attached scan'}</button>
+        </div>
+        ${ocr.active ? `<div class="ai-banner" style="margin-bottom:12px"><span><strong>AI OCR pre-filled</strong> these fields from the scan. Please check every detail before saving.</span><button type="button" class="btn btn-ghost btn-xs" id="clearOcrBtn">Clear</button></div>` : ''}
+        <form id="inwardForm" class="form-grid">
+          <div class="field">
+            <label for="inwDiaryNo">Diary No. (manual) *</label>
+            <input id="inwDiaryNo" class="mono" required placeholder="e.g. D-2026-143" value="${esc(ocr.diaryNo || '')}">
+            <div class="field-warn" id="inwDupWarn" hidden></div>
+          </div>
+          <div class="field">
+            <label for="inwDate">Received date</label>
+            <input id="inwDate" type="date" value="${esc(ocr.receivedDate || todayIso())}">
+          </div>
+          <div class="field">
+            <label for="inwSender">Sender / Office</label>
+            <input id="inwSender" placeholder="e.g. SPO Samagra Shiksha, Shimla" value="${esc(ocr.senderOffice || '')}">
+          </div>
+          <div class="field">
+            <label for="inwLetterNo">Sender's letter no.</label>
+            <input id="inwLetterNo" class="mono" placeholder="e.g. SPO/SSA/2026/901" value="${esc(ocr.letterNo || '')}">
+          </div>
+          <div class="field form-full">
+            <label for="inwSubject">Subject *</label>
+            <input id="inwSubject" required placeholder="Brief subject of the received letter" value="${esc(ocr.subject || '')}">
+          </div>
+          <div class="field">
+            <label for="inwInt">Intervention (auto-files scan)</label>
+            <select id="inwInt">
+              <option value="">General office folder</option>
+              ${officeInts().map((i) => `<option value="${esc(i.InterventionId)}"${ocr.interventionId === i.InterventionId ? ' selected' : ''}>${esc(i.Name)} (${esc(i.CoordinatorName)})</option>`).join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label for="inwMode">Mode / Priority</label>
+            <div style="display:flex;gap:8px">
+              <select id="inwMode" aria-label="Receipt mode">${INWARD_MODES.map((m) => `<option value="${m}">${m}</option>`).join('')}</select>
+              <select id="inwPriority" aria-label="Priority">${PRIORITIES.map((p) => `<option value="${p}"${ocr.priority === p ? ' selected' : ''}>${p}</option>`).join('')}</select>
+            </div>
+          </div>
+          <div class="field">
+            <label for="inwFile">Upload scan / photo (camera supported on phone)</label>
+            <input id="inwFile" type="file" accept="image/*,application/pdf" capture="environment">
+          </div>
+          <div class="field">
+            <label for="inwVis">Visibility</label>
+            <select id="inwVis"><option value="Internal">Internal (office only)</option><option value="Public">Public (show on portal)</option></select>
+          </div>
+          <div class="field form-full">
+            <label for="inwText">Scanned text (OCR — searchable across office archive)</label>
+            <textarea id="inwText" placeholder="Extracted text from the scanned letter will appear here for verification and full-text search...">${esc(ocr.extractedText || '')}</textarea>
+          </div>
+          <div class="form-full" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
+            <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600">
+              <input type="checkbox" id="inwVerified"${ocr.active ? ' checked' : ''}> I have checked these details against the scan
+            </label>
+            <button type="submit" class="btn btn-seal" id="inwSaveBtn">Save to Diary Register</button>
+          </div>
+        </form>
+      </section>
+
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Diary No.</th><th>Date</th><th>Sender &amp; Subject</th><th>Intervention</th><th>OCR Check</th></tr></thead>
+          <tbody>
+            ${rows.map((r) => `<tr>
+              <td class="mono"><strong>${esc(r.DiaryNo)}</strong><div class="tiny muted">${esc(r.Mode)}</div></td>
+              <td class="mono small">${esc(fmtDate(r.ReceivedDate))}</td>
+              <td><strong>${esc(r.Subject)}</strong><div class="tiny muted">${esc(r.SenderOffice)} · ${esc(r.LetterNo)}</div></td>
+              <td>${esc(intName(r.InterventionId) || 'General')}</td>
+              <td>${r.OcrReviewedBy ? `<span class="badge b-sage">Verified</span>` : `<button type="button" class="btn btn-secondary btn-xs" data-verify-inw="${esc(r.EntryId)}">Verify OCR</button>`}</td>
+            </tr>`).join('') || '<tr><td colspan="5" class="muted">No inward entries logged for this office yet.</td></tr>'}
+          </tbody>
+        </table>
+      </div>
+    `;
+
+    $('inwCsvBtn').addEventListener('click', () => {
+      const offCode = (activeOffice() || {}).Code || 'office';
+      downloadCsv(
+        `PatraSetu_Inward_${offCode}_${todayIso()}.csv`,
+        ['Diary No.', 'Received Date', 'Mode', 'Sender', 'Letter No.', 'Subject', 'Intervention', 'Priority', 'Visibility', 'OCR Verified By'],
+        rows.map((r) => [r.DiaryNo, r.ReceivedDate, r.Mode, r.SenderOffice || r.SenderName, r.LetterNo, r.Subject, intName(r.InterventionId), r.Priority, r.Visibility, r.OcrReviewedBy])
+      );
+    });
+
+    $('inwDiaryNo').addEventListener('input', (e) => {
+      const val = normNo(e.target.value);
+      const yr = ($('inwDate').value || todayIso()).slice(0, 4);
+      const dup = val && (state.data.inward || []).find((r) => r.OfficeId === oid && String(r.Year) === yr && normNo(r.DiaryNo) === val);
+      const warn = $('inwDupWarn');
+      warn.hidden = !dup;
+      warn.textContent = dup ? `Duplicate! Diary No. "${val}" already exists (${dup.Subject}).` : '';
+    });
+
+    $('runOcrBtn').addEventListener('click', () => withBusy($('runOcrBtn'), async () => {
+      if (IS_DEMO) {
+        state.ocrDraft = {
+          active: true, senderOffice: 'SPO Samagra Shiksha, Shimla', letterNo: 'SPO/SSA/ICT/2026/942',
+          subject: 'Status report of functional smart classrooms in tribal blocks', priority: 'Urgent',
+          interventionId: (officeInts()[0] || {}).InterventionId || '',
+          extractedText: 'All BPOs of Bharmour and Pangi blocks are requested to verify solar backup and smart board uptime before 30 December 2026. जनजातीय क्षेत्रों के स्मार्ट कक्षा कक्षों की स्थिति रिपोर्ट भेजें।'
+        };
+        renderInward();
+        toast('AI OCR pre-filled sample scan text — please review before saving.');
+        return;
+      }
+      const fileInput = $('inwFile');
+      const file = fileInput && fileInput.files && fileInput.files[0];
+      if (!file) { toast('Attach a PDF or photo scan first, then click Run AI OCR.'); return; }
+      try {
+        const b64 = await readFileAsBase64(file);
+        const res = await apiCall('ai.ocrInward', { mimeType: b64.mimeType, base64: b64.base64 });
+        const s = res.suggestion || {};
+        state.ocrDraft = {
+          active: true, senderOffice: s.senderOffice || s.senderName, letterNo: s.letterNo,
+          subject: s.subject, priority: s.priorityHint || 'Ordinary',
+          extractedText: s.extractedText, ocrSource: res.model
+        };
+        renderInward();
+        toast(`OCR extracted via ${res.model} — please verify every field before saving.`);
+      } catch (err) { toast(err.message); }
+    }));
+
+    if ($('clearOcrBtn')) $('clearOcrBtn').addEventListener('click', () => { state.ocrDraft = null; renderInward(); });
+
+    $('inwardForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      withBusy($('inwSaveBtn'), async () => {
+        const diaryNo = normNo($('inwDiaryNo').value);
+        const receivedDate = $('inwDate').value || todayIso();
+        const year = receivedDate.slice(0, 4);
+        const dup = (state.data.inward || []).find((r) => r.OfficeId === oid && String(r.Year) === year && normNo(r.DiaryNo) === diaryNo);
+        if (dup) { toast(`Blocked duplicate Diary No. "${diaryNo}" for ${year}.`); return; }
+
+        const fileObj = $('inwFile').files && $('inwFile').files[0];
+        const payload = {
+          diaryNo, receivedDate, year, mode: $('inwMode').value,
+          senderOffice: $('inwSender').value.trim(), letterNo: $('inwLetterNo').value.trim(),
+          subject: $('inwSubject').value.trim(), interventionId: $('inwInt').value,
+          priority: $('inwPriority').value, visibility: $('inwVis').value,
+          extractedText: $('inwText').value.trim(), ocrReviewed: $('inwVerified').checked,
+          ocrSource: ocr.ocrSource || ''
+        };
+        try {
+          if (IS_DEMO) {
+            state.data.inward.unshift({
+              EntryId: 'inw-' + Date.now(), OfficeId: oid, Year: year, DiaryNo: diaryNo,
+              ReceivedDate: receivedDate, Mode: payload.mode, SenderOffice: payload.senderOffice,
+              LetterNo: payload.letterNo, Subject: payload.subject, InterventionId: payload.interventionId,
+              Priority: payload.priority, Visibility: payload.visibility, ExtractedText: payload.extractedText,
+              Status: 'Logged', OcrReviewedBy: payload.ocrReviewed ? state.user.email : '',
+              OcrReviewedAt: payload.ocrReviewed ? todayIso() : ''
+            });
+            persistDemo();
+          } else {
+            if (fileObj) payload.file = await readFileAsBase64(fileObj);
+            await apiCall('inward.save', payload);
+            await refreshWorkspaceLive();
+          }
+          state.ocrDraft = null;
+          renderNav(); renderInward();
+          toast(`Saved Diary No. ${diaryNo}`);
+        } catch (err) { toast(err.message); }
+      });
+    });
+  }
+
+  /* -------------------- View 4: Outward (Dispatch) Register -------------------- */
+  function renderOutward() {
+    const oid = state.activeOfficeId;
+    const rows = (state.data.outward || []).filter((o) => o.OfficeId === oid);
+    const otherOffices = (state.data.offices || []).filter((o) => o.OfficeId !== oid);
+    const pf = state.outwardPrefill || {};
+
+    $('mainContent').innerHTML = `
+      <div class="view-head">
+        <div>
+          <h1>Outward (Dispatch) Register</h1>
+          <p>Manual dispatch number (duplicate-blocked), multi-office tracking (<em>Sent → Received → Replied → Accepted / Returned</em>), and overdue alerts.</p>
+        </div>
+        <div class="head-actions">
+          <button type="button" class="btn btn-secondary btn-sm" id="outCsvBtn">↓ Export CSV</button>
+        </div>
+      </div>
+
+      <section class="panel">
+        <div class="panel-head"><h2>Dispatch New Letter</h2>${pf.draftId ? `<span class="badge b-sage">Linked to approved draft</span>` : ''}</div>
+        <form id="outwardForm" class="form-grid">
+          <div class="field">
+            <label for="outNo">Dispatch No. (manual) *</label>
+            <input id="outNo" class="mono" required placeholder="e.g. OUT-2026-311">
+          </div>
+          <div class="field">
+            <label for="outDue">Reply due date</label>
+            <input id="outDue" type="date" value="${addDays(3)}">
+          </div>
+          <div class="field form-full">
+            <label for="outSubj">Subject *</label>
+            <input id="outSubj" required value="${esc(pf.subject || '')}" placeholder="Subject of outward communication">
+          </div>
+          <div class="field">
+            <label for="outFormat">Manual format</label>
+            <select id="outFormat">${FORMATS.map((f) => `<option value="${f}"${pf.format === f ? ' selected' : ''}>${f}</option>`).join('')}</select>
+          </div>
+          <div class="field">
+            <label for="outInt">Intervention</label>
+            <select id="outInt"><option value="">General</option>${officeInts().map((i) => `<option value="${esc(i.InterventionId)}"${pf.interventionId === i.InterventionId ? ' selected' : ''}>${esc(i.Name)}</option>`).join('')}</select>
+          </div>
+          <div class="field form-full">
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:4px">
+              <label style="margin:0">Send to offices · <span id="outPickedCount" class="mono">0 selected</span></label>
+              <div style="display:flex;gap:5px;flex-wrap:wrap">
+                <button type="button" class="btn btn-secondary btn-xs" data-pick-group="BPO">All BPOs</button>
+                <button type="button" class="btn btn-secondary btn-xs" data-pick-group="BEEO">All BEEOs</button>
+                <button type="button" class="btn btn-secondary btn-xs" data-pick-group="HQ">District HQ</button>
+                <button type="button" class="btn btn-ghost btn-xs" data-pick-group="CLEAR">Clear</button>
+              </div>
+            </div>
+            <div class="chips" id="outRcpChips">
+              ${otherOffices.map((o) => `<button type="button" class="chip" data-pick-off="${esc(o.OfficeId)}" data-off-type="${esc(o.OfficeType)}">${esc(o.ShortName)}</button>`).join('')}
+            </div>
+          </div>
+          <div class="form-full" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+            <label style="display:flex;align-items:center;gap:6px;font-size:12.5px"><input type="checkbox" id="outGenPdf"${!IS_DEMO ? ' checked' : ''}> Auto-generate coloured letterhead PDF</label>
+            <div style="display:flex;gap:8px">
+              <select id="outVis" class="filter-select" aria-label="Visibility"><option value="Internal">Internal only</option><option value="Public">Public portal</option></select>
+              <button type="submit" class="btn btn-seal" id="outSaveBtn">Record Dispatch</button>
+            </div>
+          </div>
+        </form>
+      </section>
+
+      ${rows.map((o) => {
+        const overdueAny = (o.recipients || []).some((r) => isOverdue(o.ReplyDueDate, r.Status, ['Accepted']));
+        return `<section class="panel${overdueAny ? ' doc-card overdue' : ''}">
+          <div class="panel-head">
+            <div>
+              <span class="serial-stamp">${esc(o.DispatchNo)}</span>
+              <span class="badge b-neutral" style="margin-left:6px">${esc(o.Format)}</span>
+              ${overdueAny ? '<span class="badge b-danger" style="margin-left:4px">Overdue replies</span>' : ''}
+              <h3 style="margin:8px 0 2px">${esc(o.Subject)}</h3>
+              <div class="tiny muted">Sent ${esc(fmtDate(o.DispatchDate))} · Due ${esc(fmtDate(o.ReplyDueDate))} · ${esc(intName(o.InterventionId) || 'General')}</div>
+            </div>
+            ${safeUrl(o.PdfUrl) && o.PdfUrl !== '#demo-preview' ? `<a class="btn btn-secondary btn-xs" target="_blank" rel="noopener" href="${esc(safeUrl(o.PdfUrl))}">PDF</a>` : ''}
+          </div>
+          <div class="rcp-list">
+            ${(o.recipients || []).map((r) => {
+              const ov = isOverdue(o.ReplyDueDate, r.Status, ['Accepted']);
+              return `<div class="rcp-row${ov ? ' overdue' : ''}">
+                <div><strong>${esc(r.RecipientName)}</strong>${r.ReplyNote ? `<div class="tiny muted">${esc(r.ReplyNote)}</div>` : ''}</div>
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                  ${statusBadge(r.Status, ov)}
+                  ${ov ? `<a class="btn btn-ghost btn-xs" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(`Reminder: ${o.DispatchNo} — ${o.Subject} (Due ${fmtDate(o.ReplyDueDate)}). Please update in PatraSetu.`)}">WhatsApp</a>` : ''}
+                  <select class="filter-select" style="height:28px;font-size:11.5px;padding:0 6px" data-rcp-status="${esc(o.DispatchId)}|${esc(r.RowId)}" aria-label="Update status for ${esc(r.RecipientName)}">
+                    ${RECIPIENT_STATUSES.map((st) => `<option value="${st}"${r.Status === st ? ' selected' : ''}>${st}</option>`).join('')}
+                  </select>
+                </div>
+              </div>`;
+            }).join('')}
+          </div>
+        </section>`;
+      }).join('')}
+    `;
+
+    $('outCsvBtn').addEventListener('click', () => {
+      const offCode = (activeOffice() || {}).Code || 'office';
+      const csvRows = [];
+      rows.forEach((o) => {
+        if ((o.recipients || []).length) {
+          o.recipients.forEach((r) => csvRows.push([o.DispatchNo, o.DispatchDate, o.Format, o.Subject, intName(o.InterventionId), o.ReplyDueDate, r.RecipientName, r.Status, r.ReplyNote || '']));
+        } else {
+          csvRows.push([o.DispatchNo, o.DispatchDate, o.Format, o.Subject, intName(o.InterventionId), o.ReplyDueDate, '', '', '']);
+        }
+      });
+      downloadCsv(
+        `PatraSetu_Outward_${offCode}_${todayIso()}.csv`,
+        ['Dispatch No.', 'Dispatch Date', 'Format', 'Subject', 'Intervention', 'Reply Due', 'Recipient Office', 'Status', 'Reply Note'],
+        csvRows
+      );
+    });
+
+    const picked = new Set();
+    const syncPicked = () => {
+      $('outPickedCount').textContent = `${picked.size} selected`;
+      $('outRcpChips').querySelectorAll('[data-pick-off]').forEach((b) => {
+        b.classList.toggle('active', picked.has(b.dataset.pickOff));
+      });
+    };
+    $('outRcpChips').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-pick-off]');
+      if (!btn) return;
+      const id = btn.dataset.pickOff;
+      if (picked.has(id)) picked.delete(id);
+      else picked.add(id);
+      syncPicked();
+    });
+    $('outwardForm').addEventListener('click', (e) => {
+      const grp = e.target.closest('[data-pick-group]');
+      if (!grp) return;
+      const mode = grp.dataset.pickGroup;
+      if (mode === 'CLEAR') picked.clear();
+      else {
+        otherOffices.forEach((o) => {
+          if (mode === 'BPO' && o.OfficeType === 'BPO') picked.add(o.OfficeId);
+          else if (mode === 'BEEO' && o.OfficeType === 'BEEO') picked.add(o.OfficeId);
+          else if (mode === 'HQ' && (o.OfficeType === 'District' || o.OfficeType === 'DIET')) picked.add(o.OfficeId);
+        });
+      }
+      syncPicked();
+    });
+
+    $('outwardForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      withBusy($('outSaveBtn'), async () => {
+        const no = normNo($('outNo').value);
+        const yr = todayIso().slice(0, 4);
+        if ((state.data.outward || []).some((o) => o.OfficeId === oid && String(o.Year) === yr && normNo(o.DispatchNo) === no)) {
+          toast(`Blocked duplicate Dispatch No. "${no}" for ${yr}.`);
+          return;
+        }
+        const ids = Array.from(picked);
+        const payload = {
+          dispatchNo: no, dispatchDate: todayIso(), year: yr,
+          format: $('outFormat').value, subject: $('outSubj').value.trim(),
+          interventionId: $('outInt').value, replyDueDate: $('outDue').value,
+          visibility: $('outVis').value, recipientOfficeIds: ids,
+          draftId: pf.draftId || '', bodyText: pf.bodyText || '',
+          addresseeText: pf.addresseeText || '', copyToText: pf.copyToText || '',
+          generatePdf: $('outGenPdf').checked
+        };
+        try {
+          if (IS_DEMO) {
+            state.data.outward.unshift({
+              DispatchId: 'out-' + Date.now(), OfficeId: oid, Year: yr, DispatchNo: no,
+              DispatchDate: todayIso(), Format: payload.format, RefNo: no,
+              Subject: payload.subject, InterventionId: payload.interventionId,
+              ReplyDueDate: payload.replyDueDate, Visibility: payload.visibility,
+              Summary: '', BodyText: payload.bodyText,
+              recipients: ids.map((id) => ({
+                RowId: 'rcp-' + Date.now() + Math.random().toString(36).slice(2, 5),
+                RecipientOfficeId: id, RecipientName: (officeById(id) || {}).ShortName || id,
+                Status: 'Sent', ReplyNote: ''
+              }))
+            });
+            persistDemo();
+          } else {
+            await apiCall('outward.dispatch', payload);
+            await refreshWorkspaceLive();
+          }
+          state.outwardPrefill = { draftId: '', subject: '', format: 'Letter', interventionId: '', bodyText: '', addresseeText: '', copyToText: '' };
+          renderNav(); renderOutward();
+          toast(`Dispatched ${no} to ${ids.length} office(s).`);
+        } catch (err) { toast(err.message); }
+      });
+    });
+  }
+
+  /* -------------------- View 5: Verbal Directions -------------------- */
+  function renderVerbal() {
+    const oid = state.activeOfficeId;
+    const staffNames = Array.from(new Set(
+      (state.data.people || []).filter((p) => (p.OfficeIds || []).includes(oid)).map((p) => p.FullName)
+    ));
+    const list = (state.data.verbal || []).filter((v) => v.OfficeId === oid);
+
+    $('mainContent').innerHTML = `
+      <div class="view-head">
+        <div>
+          <h1>Verbal Directions</h1>
+          <p>Tap <strong>Who</strong>, dictate or type <strong>What</strong>, tap <strong>Due</strong> — built for fast phone capture.</p>
+        </div>
+      </div>
+
+      <section class="panel">
+        <form id="verbalForm" class="form-grid">
+          <div class="field form-full">
+            <label>1. Who (tap or type)</label>
+            <div class="chips" style="margin-bottom:6px">
+              ${staffNames.map((n) => `<button type="button" class="chip" data-who-chip="${esc(n)}">${esc(n)}</button>`).join('')}
+            </div>
+            <input id="vrbWho" required placeholder="Person name">
+          </div>
+          <div class="field form-full">
+            <label for="vrbWhat">2. What direction was given? *</label>
+            <input id="vrbWhat" required placeholder="Short note (use phone mic button for voice typing)">
+          </div>
+          <div class="field form-full">
+            <label>3. Due date (tap a chip or pick)</label>
+            <div class="chips" style="align-items:center">
+              <button type="button" class="chip seal active" data-due-chip="${todayIso()}">Today</button>
+              <button type="button" class="chip seal" data-due-chip="${addDays(1)}">Tomorrow</button>
+              <button type="button" class="chip seal" data-due-chip="${addDays(3)}">In 3 days</button>
+              <button type="button" class="chip seal" data-due-chip="${addDays(7)}">Next week</button>
+              <input id="vrbDue" type="date" value="${todayIso()}" style="width:160px;min-height:34px;padding:4px 8px;border:1px solid var(--line-strong);border-radius:var(--r-pill)">
+            </div>
+          </div>
+          <div class="form-full" style="display:flex;justify-content:flex-end">
+            <button type="submit" class="btn btn-seal" id="vrbSaveBtn">Record in 1 tap</button>
+          </div>
+        </form>
+      </section>
+
+      <div class="verbal-list">
+        ${list.map((v) => {
+          const ov = isOverdue(v.DueDate, v.Status);
+          return `<div class="verbal-row${ov ? ' overdue' : ''}${v.Status === 'Done' ? ' done' : ''}">
+            <div>
+              <strong>${esc(v.WhoName)}</strong> · <span class="mono tiny">Due ${esc(fmtDate(v.DueDate))}</span>
+              ${statusBadge(v.Status, ov)}
+              <div style="margin-top:3px">${esc(v.What)}</div>
+            </div>
+            <div style="display:flex;gap:6px">
+              ${v.Status === 'Open' ? `<button type="button" class="btn btn-sage btn-xs" data-verbal-done="${esc(v.DirectionId)}">Mark done</button>` : ''}
+            </div>
+          </div>`;
+        }).join('') || '<div class="empty-state">No verbal directions recorded yet.</div>'}
+      </div>
+    `;
+
+    $('verbalForm').addEventListener('click', (e) => {
+      const w = e.target.closest('[data-who-chip]');
+      if (w) $('vrbWho').value = w.dataset.whoChip;
+      const d = e.target.closest('[data-due-chip]');
+      if (d) {
+        $('vrbDue').value = d.dataset.dueChip;
+        $('verbalForm').querySelectorAll('[data-due-chip]').forEach((b) => b.classList.remove('active'));
+        d.classList.add('active');
+      }
+    });
+    $('verbalForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      withBusy($('vrbSaveBtn'), async () => {
+        const payload = { whoName: $('vrbWho').value.trim(), what: $('vrbWhat').value.trim(), dueDate: $('vrbDue').value || todayIso() };
+        try {
+          if (IS_DEMO) {
+            state.data.verbal.unshift({ DirectionId: 'vrb-' + Date.now(), OfficeId: oid, WhoName: payload.whoName, What: payload.what, DueDate: payload.dueDate, Status: 'Open' });
+            persistDemo();
+          } else {
+            await apiCall('verbal.save', payload);
+            await refreshWorkspaceLive();
+          }
+          renderNav(); renderVerbal();
+          toast('Verbal direction recorded.');
+        } catch (err) { toast(err.message); }
+      });
+    });
+  }
+
+  /* -------------------- View 6: AI Draft & Coloured Letterhead PDF -------------------- */
+  function sampleDraftText(fmt, subj, addr) {
+    const map = {
+      'Letter': `From:\n${activeOffice().LetterheadTitle}\n\nTo:\n${addr}\n\nSubject: ${subj}\n\nSir/Madam,\n\n1. With reference to the subject cited above, action is required on priority basis.\n2. You are requested to submit the compliance note along with supporting scanned documents through PatraSetu.\n\nYours faithfully,`,
+      'Office Memorandum': `Subject: ${subj}\n\nThe undersigned is directed to state that all concerned officials are requested to review the matter and submit concise comments to this office within the stipulated timeline.\n\nAll heads of branches/interventions shall ensure strict adherence.`,
+      'Office Order': `Consequent upon administrative requirements, it is hereby ordered that the work relating to "${subj}" shall be coordinated by the concerned officer/assistant with immediate effect.\n\nThese orders shall come into force immediately.`,
+      'D.O. Letter': `Dear Shri/Smt.,\n\nI am writing personally regarding "${subj}". Your prompt intervention will help the district office compile verified records on time.\n\nI shall be grateful if the required report is shared by return via PatraSetu.\n\nWith warm regards,\nYours sincerely,`,
+      'U.O. Note': `Subject: ${subj}\n\nThe file/proposal on the subject noted above is referred for perusal, factual verification, and concurrence of the concerned branch before placing before the competent authority.\n\nEarly return of the note is requested.`,
+      'Endorsement': `Copy forwarded to the under-mentioned offices for information and necessary action with reference to "${subj}":\n\n1. All BPOs & BEEOs, District Chamba (H.P.)\n2. Concerned Intervention Coordinator, DIET Saru.`
+    };
+    return map[fmt] || map.Letter;
+  }
+
+  function renderDraft() {
+    const off = activeOffice();
+    const df = state.draftForm;
+    if (!df.signatoryName && state.user) {
+      df.signatoryName = state.user.fullName;
+      df.signatoryDesignation = off.LetterheadTitle.replace(/^Office of the\s+/i, '');
+    }
+
+    $('mainContent').innerHTML = `
+      <div class="view-head no-print">
+        <div>
+          <h1>AI Draft &amp; Letterhead Studio</h1>
+          <p>Draft in all 6 HP Office Manual formats. Every draft requires human approval before dispatching or exporting the coloured office PDF.</p>
+        </div>
+        <div class="head-actions">
+          <button type="button" class="btn btn-sage btn-sm" id="approveDraftBtn">✓ Approve Draft</button>
+          ${df.status === 'Approved' ? '<button type="button" class="btn btn-secondary btn-sm" id="dispatchDraftBtn">→ Dispatch Approved</button>' : ''}
+          <button type="button" class="btn btn-seal btn-sm" id="printPdfBtn">⎙ Print / Save PDF</button>
+        </div>
+      </div>
+
+      <div class="two-col">
+        <section class="panel no-print">
+          <div class="field" style="margin-bottom:10px">
+            <label>Official Manual Format</label>
+            <div class="chips" id="fmtChips">
+              ${FORMATS.map((f) => `<button type="button" class="chip${df.format === f ? ' active' : ''}" data-fmt="${esc(f)}">${esc(f)}</button>`).join('')}
+            </div>
+          </div>
+          <div class="field" style="margin-bottom:10px">
+            <label for="dfSubj">Subject</label>
+            <input id="dfSubj" value="${esc(df.subject)}" placeholder="e.g. Submission of monthly school monitoring reports">
+          </div>
+          <div class="field" style="margin-bottom:10px">
+            <label for="dfInt">Intervention</label>
+            <select id="dfInt"><option value="">General</option>${officeInts().map((i) => `<option value="${esc(i.InterventionId)}"${df.interventionId === i.InterventionId ? ' selected' : ''}>${esc(i.Name)}</option>`).join('')}</select>
+          </div>
+          <div class="field" style="margin-bottom:10px">
+            <label for="dfAddr">Addressee (To)</label>
+            <textarea id="dfAddr" style="min-height:58px">${esc(df.addresseeText)}</textarea>
+          </div>
+          <div class="field" style="margin-bottom:10px">
+            <label for="dfPoints">Key points for AI draft</label>
+            <input id="dfPoints" value="${esc(df.keyPoints)}" placeholder="Brief notes (AI will never invent amounts or dates)">
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="genDraftBtn" style="margin-bottom:12px">✦ Generate ${esc(df.format)} draft</button>
+          <div class="field" style="margin-bottom:10px">
+            <label for="dfBody">Editable body (human review)</label>
+            <textarea id="dfBody" style="min-height:165px">${esc(df.bodyText || sampleDraftText(df.format, df.subject || 'Subject line', df.addresseeText))}</textarea>
+          </div>
+          <div class="field">
+            <label for="dfCopy">Copy to (Endorsement / Distribution)</label>
+            <textarea id="dfCopy" style="min-height:54px">${esc(df.copyToText)}</textarea>
+          </div>
+        </section>
+
+        <section>
+          <div class="letterhead-paper" style="--lh-primary:${esc(off.PrimaryColor)};--lh-accent:${esc(off.AccentColor)}">
+            <div class="lh-header">
+              ${off.LogoUrl ? `<img class="lh-logo" src="${esc(off.LogoUrl)}" alt="${esc(off.ShortName)} logo">` : ''}
+              <div>
+                <p class="lh-title">${esc(off.LetterheadTitle)}</p>
+                <p class="lh-sub">${esc(off.LetterheadSubtitle)}</p>
+                <p class="lh-sub">${esc(off.Address)}</p>
+              </div>
+            </div>
+            <div class="lh-accent-bar"></div>
+            <div class="lh-meta">
+              <span>No.: ${esc(off.Code)}/${new Date().getFullYear()}/____</span>
+              <span>Date: ${esc(fmtDate(todayIso()))}</span>
+            </div>
+            <div class="lh-format">${esc(df.format)}</div>
+            <div class="small"><strong>Subject:</strong> <span id="pvSubj">${esc(df.subject || '(Enter subject)')}</span></div>
+            <div class="lh-body" id="pvBody">${esc(df.bodyText || sampleDraftText(df.format, df.subject || 'Subject line', df.addresseeText))}</div>
+            <div class="lh-sig">
+              <strong>${esc(df.signatoryName || 'Authorized Signatory')}</strong><br>
+              ${esc(df.signatoryDesignation || off.ShortName)}<br>
+              ${esc(off.ShortName)}
+            </div>
+            ${df.copyToText ? `<div class="lh-copy"><strong>Copy to:</strong>\n${esc(df.copyToText)}</div>` : ''}
+          </div>
+        </section>
+      </div>
+    `;
+
+    $('fmtChips').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-fmt]');
+      if (!b) return;
+      df.format = b.dataset.fmt;
+      df.status = '';
+      df.bodyText = sampleDraftText(df.format, df.subject || 'Subject line', df.addresseeText);
+      renderDraft();
+    });
+    const syncPreview = () => {
+      df.subject = $('dfSubj').value;
+      df.interventionId = $('dfInt').value;
+      df.addresseeText = $('dfAddr').value;
+      df.keyPoints = $('dfPoints').value;
+      df.bodyText = $('dfBody').value;
+      df.copyToText = $('dfCopy').value;
+      $('pvSubj').textContent = df.subject || '(Enter subject)';
+      $('pvBody').textContent = df.bodyText;
+    };
+    ['dfSubj', 'dfInt', 'dfAddr', 'dfPoints', 'dfBody', 'dfCopy'].forEach((id) => $(id).addEventListener('input', syncPreview));
+
+    $('genDraftBtn').addEventListener('click', () => withBusy($('genDraftBtn'), async () => {
+      try {
+        if (IS_DEMO) {
+          df.bodyText = sampleDraftText(df.format, df.subject || 'Subject pending', df.addresseeText) +
+            (df.keyPoints ? `\n\nKey Points:\n- ${df.keyPoints}` : '');
+          df.draftId = 'dft-' + Date.now();
+          df.status = 'Pending Approval';
+        } else {
+          const saved = await apiCall('ai.draft', {
+            format: df.format, subject: df.subject, interventionId: df.interventionId,
+            addresseeText: df.addresseeText, copyToText: df.copyToText, keyPoints: df.keyPoints,
+            signatoryName: df.signatoryName, signatoryDesignation: df.signatoryDesignation
+          });
+          df.draftId = saved.DraftId;
+          df.bodyText = saved.BodyText;
+          df.status = saved.Status;
+        }
+        renderDraft();
+        toast(`Generated ${df.format} draft — review carefully before approving.`);
+      } catch (err) { toast(err.message); }
+    }));
+
+    $('approveDraftBtn').addEventListener('click', () => withBusy($('approveDraftBtn'), async () => {
+      try {
+        if (IS_DEMO) {
+          const id = df.draftId || ('dft-' + Date.now());
+          df.draftId = id;
+          df.status = 'Approved';
+          state.data.drafts.unshift({
+            DraftId: id, OfficeId: state.activeOfficeId, Format: df.format,
+            Subject: df.subject || 'Untitled draft', BodyText: df.bodyText,
+            Status: 'Approved', ApprovedBy: state.user.email, ApprovedAt: todayIso()
+          });
+          persistDemo();
+        } else {
+          let id = df.draftId;
+          if (!id) {
+            const created = await apiCall('ai.draft', {
+              format: df.format, subject: df.subject || 'Untitled draft',
+              interventionId: df.interventionId, addresseeText: df.addresseeText,
+              copyToText: df.copyToText, keyPoints: df.keyPoints
+            });
+            id = created.DraftId;
+          }
+          const approved = await apiCall('draft.approve', {
+            draftId: id, subject: df.subject, addresseeText: df.addresseeText,
+            copyToText: df.copyToText, bodyText: df.bodyText,
+            signatoryName: df.signatoryName, signatoryDesignation: df.signatoryDesignation
+          });
+          df.draftId = approved.DraftId;
+          df.status = 'Approved';
+          await refreshWorkspaceLive();
+        }
+        renderNav(); renderDraft();
+        toast('Draft approved. Ready to dispatch or print PDF.');
+      } catch (err) { toast(err.message); }
+    }));
+
+    if ($('dispatchDraftBtn')) {
+      $('dispatchDraftBtn').addEventListener('click', () => {
+        state.outwardPrefill = {
+          draftId: df.draftId, subject: df.subject, format: df.format,
+          interventionId: df.interventionId, bodyText: df.bodyText,
+          addresseeText: df.addresseeText, copyToText: df.copyToText
+        };
+        state.view = 'outward';
+        renderAll();
+      });
+    }
+    $('printPdfBtn').addEventListener('click', () => window.print());
+  }
+
+  /* -------------------- View 7: Search Scans & Archive -------------------- */
+  let searchDebounce = null;
+  function computeLocalSearchResults() {
+    const sq = state.searchQuery;
+    const terms = sq.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const results = [];
+    const scopeInward = state.user ? (state.data.inward || []).filter((r) => r.OfficeId === state.activeOfficeId) : (state.data.inward || []).filter((r) => r.Visibility === 'Public');
+    const scopeOutward = state.user ? (state.data.outward || []).filter((r) => r.OfficeId === state.activeOfficeId) : (state.data.outward || []).filter((r) => r.Visibility === 'Public');
+
+    if (!sq.recordType || sq.recordType === 'inward') {
+      scopeInward.forEach((r) => {
+        if (sq.from && r.ReceivedDate < sq.from) return;
+        if (sq.to && r.ReceivedDate > sq.to) return;
+        const hay = [r.DiaryNo, r.LetterNo, r.SenderOffice, r.Subject, intName(r.InterventionId), r.ExtractedText].join(' ').toLowerCase();
+        if (terms.length && !terms.every((t) => hay.includes(t))) return;
+        results.push({ type: 'Inward', number: r.DiaryNo, date: r.ReceivedDate, party: r.SenderOffice, subject: r.Subject, int: intName(r.InterventionId), text: r.ExtractedText || r.Remarks });
+      });
+    }
+    if (!sq.recordType || sq.recordType === 'outward') {
+      scopeOutward.forEach((r) => {
+        if (sq.from && r.DispatchDate < sq.from) return;
+        if (sq.to && r.DispatchDate > sq.to) return;
+        const hay = [r.DispatchNo, r.RefNo, r.Format, r.Subject, intName(r.InterventionId), r.BodyText, r.Summary].join(' ').toLowerCase();
+        if (terms.length && !terms.every((t) => hay.includes(t))) return;
+        results.push({ type: 'Outward', number: r.DispatchNo, date: r.DispatchDate, party: r.Format, subject: r.Subject, int: intName(r.InterventionId), text: r.BodyText || r.Summary });
+      });
+    }
+    return results;
+  }
+
+  function renderSearch() {
+    const sq = state.searchQuery;
+    const terms = sq.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const results = (!IS_DEMO && state.user && Array.isArray(state.searchResultsLive))
+      ? state.searchResultsLive.map((h) => ({ type: h.type === 'inward' ? 'Inward' : 'Outward', number: h.number, date: h.date, party: h.party, subject: h.subject, int: h.intervention, text: h.snippet }))
+      : computeLocalSearchResults();
+
+    $('mainContent').innerHTML = `
+      <div class="view-head">
+        <div>
+          <h1>Search Numbers, Subjects &amp; Scanned Text</h1>
+          <p>Instant full-text search across English &amp; Hindi OCR text from scanned letters (try <em>"UPS"</em>, <em>"निपुण"</em>, or <em>"OUT-2026-309"</em>).</p>
+        </div>
+      </div>
+
+      <div class="filter-bar">
+        <div class="filter-row">
+          <div class="search-input-wrap">
+            <span class="search-icon">⌕</span>
+            <input id="arcQ" type="search" value="${esc(sq.q)}" placeholder="Search number, subject, sender, or scan text…">
+          </div>
+          <select id="arcType" class="filter-select"><option value="">All registers</option><option value="inward"${sq.recordType === 'inward' ? ' selected' : ''}>Inward only</option><option value="outward"${sq.recordType === 'outward' ? ' selected' : ''}>Outward only</option></select>
+          <input id="arcFrom" type="date" class="filter-select" value="${esc(sq.from)}" aria-label="From date">
+          <input id="arcTo" type="date" class="filter-select" value="${esc(sq.to)}" aria-label="To date">
+        </div>
+        <div class="tiny muted">${results.length} matching record${results.length === 1 ? '' : 's'}</div>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:10px">
+        ${results.map((r) => `
+          <article class="doc-card">
+            <div class="doc-card-top">
+              <div><span class="serial-stamp">${esc(r.number)}</span> <span class="badge ${r.type === 'Inward' ? 'b-info' : 'b-sage'}">${esc(r.type)}</span></div>
+              <span class="mono tiny muted">${esc(fmtDate(r.date))}</span>
+            </div>
+            <h3>${highlightSnippet(r.subject, terms)}</h3>
+            <div class="doc-meta"><span>${esc(r.party)}</span>${r.int ? `<span>· ${esc(r.int)}</span>` : ''}</div>
+            ${r.text ? `<div class="snippet">${highlightSnippet(buildSnippet(r.text, terms), terms)}</div>` : ''}
+          </article>`).join('') || '<div class="empty-state">No records matched your search query.</div>'}
+      </div>
+    `;
+
+    const triggerSearch = () => {
+      if (IS_DEMO || !state.user) { renderSearch(); return; }
+      clearTimeout(searchDebounce);
+      searchDebounce = setTimeout(async () => {
+        try {
+          state.searchResultsLive = await apiCall('search.archive', state.searchQuery);
+          if (state.view === 'search') renderSearch();
+        } catch (err) { toast(err.message); }
+      }, 250);
+    };
+    $('arcQ').addEventListener('input', (e) => { sq.q = e.target.value; triggerSearch(); });
+    $('arcType').addEventListener('change', (e) => { sq.recordType = e.target.value; triggerSearch(); });
+    $('arcFrom').addEventListener('change', (e) => { sq.from = e.target.value; triggerSearch(); });
+    $('arcTo').addEventListener('change', (e) => { sq.to = e.target.value; triggerSearch(); });
+  }
+
+  /* -------------------- View 8: Offices, Letterheads, Interventions & Staff -------------------- */
+  function renderAdmin() {
+    const off = activeOffice();
+    const ints = officeInts();
+
+    $('mainContent').innerHTML = `
+      <div class="view-head">
+        <div>
+          <h1>Offices, Letterheads &amp; Staff</h1>
+          <p>Customize ${esc(off.ShortName)}'s coloured letterhead, manage interventions (Coordinator + Assistant), and register multi-office users.</p>
+        </div>
+      </div>
+
+      <div class="two-col">
+        <section class="panel">
+          <div class="panel-head"><h2>Coloured Letterhead · ${esc(off.ShortName)}</h2></div>
+          <form id="lhForm" class="form-grid">
+            <div class="field"><label for="lhPri">Primary colour</label><input id="lhPri" type="color" value="${esc(off.PrimaryColor)}"></div>
+            <div class="field"><label for="lhAcc">Accent colour</label><input id="lhAcc" type="color" value="${esc(off.AccentColor)}"></div>
+            <div class="field form-full"><label for="lhTitle">Office title line</label><input id="lhTitle" value="${esc(off.LetterheadTitle)}"></div>
+            <div class="field form-full"><label for="lhSub">Subtitle</label><input id="lhSub" value="${esc(off.LetterheadSubtitle)}"></div>
+            <div class="field form-full"><label for="lhAddr">Address</label><input id="lhAddr" value="${esc(off.Address)}"></div>
+            <div class="field form-full"><label for="lhLogo">Optional logo URL</label><input id="lhLogo" value="${esc(off.LogoUrl || '')}" placeholder="icons/icon-192.png or https://..."></div>
+            <div class="form-full" style="text-align:right"><button type="submit" class="btn btn-seal btn-sm" id="lhSaveBtn">Save letterhead</button></div>
+          </form>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head"><h2>Interventions · ${esc(off.ShortName)}</h2></div>
+          ${ints.map((i) => `
+            <div class="verbal-row" style="margin-bottom:8px">
+              <div>
+                <strong>${esc(i.Name)}</strong> <span class="mono tiny muted">(${esc(i.Code)})</span>
+                <div class="tiny muted">Coordinator: ${esc(i.CoordinatorName)} · Assistant: ${esc(i.AssistantName || 'Unassigned')}</div>
+              </div>
+              <span class="badge b-sage">Folder linked</span>
+            </div>`).join('') || '<p class="small muted">No interventions assigned yet.</p>'}
+          <form id="intForm" class="form-grid" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line)">
+            <div class="field"><label for="intNameIn">New intervention</label><input id="intNameIn" required placeholder="e.g. Science & Maths Labs"></div>
+            <div class="field"><label for="intCodeIn">Code</label><input id="intCodeIn" class="mono" placeholder="LABS"></div>
+            <div class="field"><label for="intCoordIn">Coordinator name</label><input id="intCoordIn" required placeholder="Name"></div>
+            <div class="field"><label for="intAsstIn">Assistant name</label><input id="intAsstIn" placeholder="Name"></div>
+            <div class="form-full" style="text-align:right"><button type="submit" class="btn btn-secondary btn-sm" id="intSaveBtn">+ Add Intervention</button></div>
+          </form>
+        </section>
+      </div>
+
+      <section class="panel">
+        <div class="panel-head"><h2>Register Staff Member (Multi-Office Ready)</h2></div>
+        <form id="memForm" class="form-grid">
+          <div class="field"><label for="memName">Full name *</label><input id="memName" required placeholder="e.g. Rajesh Kumar"></div>
+          <div class="field"><label for="memEmail">Registered email (for OTP) *</label><input id="memEmail" type="email" required placeholder="rajesh@example.gov.in"></div>
+          <div class="field"><label for="memRole">Role</label><select id="memRole">${ROLES.map((r) => `<option value="${r}">${r}</option>`).join('')}</select></div>
+          <div class="field"><label for="memOffice">Assign to office</label><select id="memOffice">${(state.data.offices || []).map((o) => `<option value="${esc(o.OfficeId)}"${o.OfficeId === off.OfficeId ? ' selected' : ''}>${esc(o.ShortName)}</option>`).join('')}</select></div>
+          <div class="form-full" style="text-align:right"><button type="submit" class="btn btn-sm" id="memSaveBtn">+ Add Membership</button></div>
+        </form>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head"><h2>Pilot Offices Directory (${(state.data.offices || []).length} offices: DPO + DIET + 15 Block BPO/BEEO pairs)</h2></div>
+        <div class="table-wrap">
+          <table><thead><tr><th>Code</th><th>Office</th><th>Type</th><th>Block</th><th>Palette</th></tr></thead><tbody>
+            ${(state.data.offices || []).map((o) => `<tr>
+              <td class="mono small">${esc(o.Code)}</td>
+              <td><strong>${esc(o.OfficeName)}</strong></td>
+              <td><span class="badge b-neutral">${esc(o.OfficeType)}</span></td>
+              <td>${esc(o.BlockName)}</td>
+              <td><span style="display:inline-block;width:16px;height:16px;border-radius:4px;background:${esc(o.PrimaryColor)};vertical-align:middle"></span> <span style="display:inline-block;width:16px;height:16px;border-radius:4px;background:${esc(o.AccentColor)};vertical-align:middle"></span></td>
+            </tr>`).join('')}
+          </tbody></table>
+        </div>
+      </section>
+    `;
+
+    $('lhForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      withBusy($('lhSaveBtn'), async () => {
+        const payload = {
+          officeId: off.OfficeId, primaryColor: $('lhPri').value, accentColor: $('lhAcc').value,
+          letterheadTitle: $('lhTitle').value.trim(), letterheadSubtitle: $('lhSub').value.trim(),
+          address: $('lhAddr').value.trim(), logoUrl: $('lhLogo').value.trim()
+        };
+        try {
+          if (IS_DEMO) {
+            off.PrimaryColor = payload.primaryColor; off.AccentColor = payload.accentColor;
+            off.LetterheadTitle = payload.letterheadTitle; off.LetterheadSubtitle = payload.letterheadSubtitle;
+            off.Address = payload.address; off.LogoUrl = payload.logoUrl;
+            persistDemo();
+          } else {
+            await apiCall('office.saveLetterhead', payload);
+            await refreshWorkspaceLive();
+          }
+          renderAdmin();
+          toast(`${off.ShortName} letterhead updated — open AI Draft to preview PDF.`);
+        } catch (err) { toast(err.message); }
+      });
+    });
+
+    $('intForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      withBusy($('intSaveBtn'), async () => {
+        const payload = {
+          name: $('intNameIn').value.trim(), code: $('intCodeIn').value.trim() || $('intNameIn').value.trim().slice(0, 5).toUpperCase(),
+          coordinatorName: $('intCoordIn').value.trim(), assistantName: $('intAsstIn').value.trim()
+        };
+        try {
+          if (IS_DEMO) {
+            state.data.interventions.push({
+              InterventionId: 'int-' + Date.now(), OfficeId: off.OfficeId, Code: payload.code,
+              Name: payload.name, CoordinatorName: payload.coordinatorName, AssistantName: payload.assistantName, DriveFolderId: 'demo-folder'
+            });
+            persistDemo();
+          } else {
+            await apiCall('intervention.save', payload);
+            await refreshWorkspaceLive();
+          }
+          renderNav(); renderAdmin();
+          toast(`Added intervention "${payload.name}"`);
+        } catch (err) { toast(err.message); }
+      });
+    });
+
+    $('memForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      withBusy($('memSaveBtn'), async () => {
+        const payload = {
+          fullName: $('memName').value.trim(), email: $('memEmail').value.trim().toLowerCase(),
+          role: $('memRole').value, officeId: $('memOffice').value
+        };
+        try {
+          if (IS_DEMO) {
+            const existing = (state.data.people || []).find((p) => p.Email.toLowerCase() === payload.email);
+            if (existing) {
+              if (!existing.OfficeIds.includes(payload.officeId)) existing.OfficeIds.push(payload.officeId);
+            } else {
+              state.data.people.push({ PersonId: 'usr-' + Date.now(), FullName: payload.fullName, Email: payload.email, Role: payload.role, OfficeIds: [payload.officeId] });
+            }
+            persistDemo();
+          } else {
+            await apiCall('people.addMembership', payload);
+            await refreshWorkspaceLive();
+          }
+          renderAdmin();
+          toast(`Registered ${payload.email} for ${(officeById(payload.officeId) || {}).ShortName || 'office'}`);
+        } catch (err) { toast(err.message); }
+      });
+    });
+  }
+
+  /* -------------------- Detail Drawer & Auth Modal -------------------- */
+  function openPublicDrawer(id) {
+    const doc = publicDocuments().find((d) => d.id === id);
+    if (!doc) return;
+    $('drawerTitle').textContent = `${doc.serial} · ${doc.format}`;
+    $('drawerBody').innerHTML = `
+      <h3 style="margin:0 0 8px;font-size:18px;line-height:1.3">${esc(doc.title)}</h3>
+      <div class="doc-meta" style="margin-bottom:14px">
+        <span><strong>Office:</strong> ${esc(doc.office)}</span>
+        <span><strong>Date:</strong> ${esc(doc.dateLabel)}</span>
+        ${doc.refNo ? `<span><strong>Ref:</strong> <span class="mono">${esc(doc.refNo)}</span></span>` : ''}
+        ${doc.intervention ? `<span><strong>Intervention:</strong> ${esc(doc.intervention)}</span>` : ''}
+      </div>
+      <div class="snippet" style="white-space:pre-wrap;margin-bottom:16px">${esc(doc.bodyText || doc.summary || 'No text preview available.')}</div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px">
+        <button type="button" class="btn btn-sm" data-copy-link="${esc(doc.id)}">Copy link</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-wa-share="${esc(doc.id)}">Share on WhatsApp</button>
+        ${safeUrl(doc.url) && doc.url !== '#demo-preview' ? `<a class="btn btn-seal btn-sm" href="${esc(safeUrl(doc.url))}" target="_blank" rel="noopener">Open file</a>` : ''}
+      </div>
+    `;
+    $('drawerBackdrop').hidden = false;
+  }
+
+  function openAuthModal() {
+    $('authError').textContent = '';
+    $('otpStepEmail').hidden = false;
+    $('otpStepCode').hidden = true;
+    $('demoLoginHint').textContent = IS_DEMO
+      ? 'Demo mode: use demo@patrasetu.in (belongs to both DPO Chamba & DIET Saru!) or any listed email.'
+      : '';
+    if (IS_DEMO) $('loginEmail').value = 'demo@patrasetu.in';
+    $('authModal').hidden = false;
+    $('loginEmail').focus();
+  }
+
+  function handleSendOtp() {
+    withBusy($('sendOtpBtn'), async () => {
+      const email = $('loginEmail').value.trim().toLowerCase();
+      $('authError').textContent = '';
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+        $('authError').textContent = 'Please enter a valid email address.';
+        return;
+      }
+      try {
+        if (IS_DEMO) {
+          const person = (state.data.people || []).find((p) => p.Email.toLowerCase() === email);
+          if (!person) throw new Error('Email not found. Try demo@patrasetu.in.');
+          state.demoOtpCode = String(Math.floor(100000 + Math.random() * 900000));
+          $('otpTargetEmail').textContent = email;
+          $('loginOtp').value = state.demoOtpCode;
+          $('otpStepEmail').hidden = true;
+          $('otpStepCode').hidden = false;
+          toast(`Demo OTP generated: ${state.demoOtpCode}`);
+          return;
+        }
+        await apiCall('auth.requestOtp', { email });
+        $('otpTargetEmail').textContent = email;
+        $('otpStepEmail').hidden = true;
+        $('otpStepCode').hidden = false;
+        toast('6-digit OTP sent to your email.');
+      } catch (err) { $('authError').textContent = err.message; }
+    });
+  }
+
+  function handleVerifyOtp() {
+    withBusy($('verifyOtpBtn'), async () => {
+      const email = $('loginEmail').value.trim().toLowerCase();
+      const otp = $('loginOtp').value.replace(/\D/g, '');
+      $('authError').textContent = '';
+      try {
+        if (IS_DEMO) {
+          if (otp !== state.demoOtpCode) throw new Error('Incorrect OTP code.');
+          const person = (state.data.people || []).find((p) => p.Email.toLowerCase() === email);
+          state.user = { fullName: person.FullName, email: person.Email };
+          state.memberships = (person.OfficeIds || []).map((oid) => ({
+            officeId: oid, shortName: (officeById(oid) || {}).ShortName || oid, role: person.Role
+          }));
+          state.activeOfficeId = state.memberships[0].officeId;
+          state.view = 'desk';
+          $('authModal').hidden = true;
+          renderAll();
+          toast(`Signed in as ${person.FullName}`);
+          return;
+        }
+        const res = await apiCall('auth.verifyOtp', { email, otp });
+        state.session = res.session;
+        saveLiveSession();
+        await refreshWorkspaceLive();
+        startPolling();
+        state.view = 'desk';
+        $('authModal').hidden = true;
+        renderAll();
+        toast(`Signed in as ${state.user.fullName}`);
+      } catch (err) { $('authError').textContent = err.message; }
+    });
+  }
+
+  /* -------------------- Router & Global Delegation -------------------- */
+  function renderView() {
+    if (state.view === 'public') renderPublic();
+    else if (state.view === 'search') renderSearch();
+    else if (!state.user) { state.view = 'public'; renderPublic(); openAuthModal(); }
+    else if (state.view === 'desk') renderDesk();
+    else if (state.view === 'inward') renderInward();
+    else if (state.view === 'outward') renderOutward();
+    else if (state.view === 'verbal') renderVerbal();
+    else if (state.view === 'draft') renderDraft();
+    else if (state.view === 'admin') renderAdmin();
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+  function renderAll() { renderNav(); renderView(); }
+
+  document.addEventListener('click', (e) => {
+    const nav = e.target.closest('[data-nav]');
+    if (nav) {
+      const target = nav.dataset.nav;
+      if (target === '_signin') { openAuthModal(); return; }
+      state.view = target;
+      renderAll();
+      return;
+    }
+    const pub = e.target.closest('[data-open-pub]');
+    if (pub) { e.preventDefault(); openPublicDrawer(pub.dataset.openPub); return; }
+
+    const copy = e.target.closest('[data-copy-link]');
+    if (copy) {
+      const url = `${location.origin}${location.pathname}?doc=${encodeURIComponent(copy.dataset.copyLink)}`;
+      if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => toast('Link copied to clipboard!'));
+      else toast(url);
+      return;
+    }
+    const wa = e.target.closest('[data-wa-share]');
+    if (wa) {
+      const doc = publicDocuments().find((d) => d.id === wa.dataset.waShare);
+      if (doc) {
+        const url = `${location.origin}${location.pathname}?doc=${encodeURIComponent(doc.id)}`;
+        window.open(`https://wa.me/?text=${encodeURIComponent(`${doc.title}\n${doc.serial} · PatraSetu\n${url}`)}`, '_blank', 'noopener');
+      }
+      return;
+    }
+    const done = e.target.closest('[data-verbal-done]');
+    if (done) {
+      const id = done.dataset.verbalDone;
+      withBusy(done, async () => {
+        try {
+          if (IS_DEMO) {
+            const item = (state.data.verbal || []).find((v) => v.DirectionId === id);
+            if (item) item.Status = 'Done';
+            persistDemo();
+          } else {
+            await apiCall('verbal.status', { directionId: id, status: 'Done' });
+            await refreshWorkspaceLive();
+          }
+          renderAll(); toast('Marked verbal direction done.');
+        } catch (err) { toast(err.message); }
+      });
+      return;
+    }
+    const ver = e.target.closest('[data-verify-inw]');
+    if (ver) {
+      const id = ver.dataset.verifyInw;
+      withBusy(ver, async () => {
+        try {
+          if (IS_DEMO) {
+            const row = (state.data.inward || []).find((r) => r.EntryId === id);
+            if (row) { row.OcrReviewedBy = state.user.email; row.OcrReviewedAt = todayIso(); }
+            persistDemo();
+          } else {
+            await apiCall('inward.verifyOcr', { entryId: id });
+            await refreshWorkspaceLive();
+          }
+          renderAll(); toast('OCR details verified.');
+        } catch (err) { toast(err.message); }
+      });
+      return;
+    }
+    const incBtn = e.target.closest('[data-inc-action]');
+    if (incBtn) {
+      const [rowId, status] = incBtn.dataset.incAction.split('|');
+      withBusy(incBtn, async () => {
+        try {
+          if (IS_DEMO) {
+            (state.data.outward || []).forEach((o) => {
+              const r = (o.recipients || []).find((x) => x.RowId === rowId);
+              if (r) r.Status = status;
+            });
+            persistDemo();
+          } else {
+            await apiCall('outward.recipientStatus', { rowId, status });
+            await refreshWorkspaceLive();
+          }
+          renderAll(); toast(`Marked incoming letter ${status}.`);
+        } catch (err) { toast(err.message); }
+      });
+    }
+  });
+
+  document.addEventListener('change', (e) => {
+    const sel = e.target.closest('[data-rcp-status]');
+    if (sel) {
+      const [did, rid] = sel.dataset.rcpStatus.split('|');
+      const status = sel.value;
+      (async () => {
+        try {
+          if (IS_DEMO) {
+            const out = (state.data.outward || []).find((o) => o.DispatchId === did);
+            const rcp = out && (out.recipients || []).find((r) => r.RowId === rid);
+            if (rcp) rcp.Status = status;
+            persistDemo();
+          } else {
+            await apiCall('outward.recipientStatus', { rowId: rid, status });
+            await refreshWorkspaceLive();
+          }
+          renderNav(); renderOutward();
+          toast(`Updated status → ${status}`);
+        } catch (err) { toast(err.message); }
+      })();
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { $('authModal').hidden = true; $('drawerBackdrop').hidden = true; }
+    if (e.key === '/' && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') {
+      const searchBox = $('pubQ') || $('arcQ');
+      if (searchBox) { e.preventDefault(); searchBox.focus(); }
+    }
+  });
+
+  document.addEventListener('DOMContentLoaded', async () => {
+    state.data = loadDemoState();
+    $('authBtn').addEventListener('click', async () => {
+      if (state.user) {
+        if (!IS_DEMO && state.session) { try { await apiCall('auth.signOut', {}); } catch (e) { /* ignore */ } }
+        clearLiveSession();
+        state.view = 'public';
+        renderAll();
+        toast('Signed out.');
+      } else openAuthModal();
+    });
+    $('closeAuthBtn').addEventListener('click', () => { $('authModal').hidden = true; });
+    $('sendOtpBtn').addEventListener('click', handleSendOtp);
+    $('verifyOtpBtn').addEventListener('click', handleVerifyOtp);
+    $('backOtpBtn').addEventListener('click', () => { $('otpStepEmail').hidden = false; $('otpStepCode').hidden = true; });
+    $('closeDrawerBtn').addEventListener('click', () => { $('drawerBackdrop').hidden = true; });
+    $('drawerBackdrop').addEventListener('click', (e) => { if (e.target === $('drawerBackdrop')) $('drawerBackdrop').hidden = true; });
+
+    $('officeSwitcher').addEventListener('change', async (e) => {
+      const targetId = e.target.value;
+      try {
+        if (!IS_DEMO) {
+          await apiCall('auth.switchOffice', { officeId: targetId });
+          await refreshWorkspaceLive();
+        } else {
+          state.activeOfficeId = targetId;
+        }
+        state.ocrDraft = null;
+        state.searchResultsLive = null;
+        state.draftForm.signatoryName = '';
+        renderAll();
+        toast(`Switched office to ${activeOffice().ShortName}`);
+      } catch (err) { toast(err.message); }
+    });
+    $('brandHome').addEventListener('click', (e) => { e.preventDefault(); state.view = state.user ? 'desk' : 'public'; renderAll(); });
+
+    let installPrompt = null;
+    window.addEventListener('beforeinstallprompt', (ev) => {
+      ev.preventDefault(); installPrompt = ev; $('installBtn').hidden = false;
+    });
+    $('installBtn').addEventListener('click', () => {
+      if (!installPrompt) return;
+      installPrompt.prompt(); installPrompt = null; $('installBtn').hidden = true;
+    });
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+    }
+
+    if (!IS_DEMO) {
+      loadPublicFeedLive();
+      const savedSess = readLiveSession();
+      if (savedSess) {
+        state.session = savedSess;
+        try {
+          await refreshWorkspaceLive();
+          startPolling();
+          state.view = 'desk';
+        } catch (e) { clearLiveSession(); }
+      }
+    }
+
+    renderAll();
+    const docParam = new URLSearchParams(location.search).get('doc');
+    if (docParam) openPublicDrawer(docParam);
+  });
+})();

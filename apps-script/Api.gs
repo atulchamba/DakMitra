@@ -1,0 +1,106 @@
+/**
+ * PatraSetu — Web App Entry Points (doGet / doPost) & Trigger Setup
+ *
+ * All frontend POST calls use Content-Type: text/plain;charset=utf-8 so
+ * browsers treat them as simple requests without CORS preflight.
+ */
+
+function doGet(e) {
+  try {
+    const params = (e && e.parameter) || {};
+    const action = normalizeText_(params.action).toLowerCase();
+
+    if (action === 'health') {
+      return jsonOutput_({
+        ok: true,
+        app: APP_CONFIG.NAME,
+        district: APP_CONFIG.DISTRICT,
+        time: nowIso_()
+      });
+    }
+
+    if (action === 'public') {
+      let cached = cacheGetChunked_(APP_CONFIG.CACHE.PUBLIC_KEY);
+      if (!cached) {
+        cached = buildPublicPayload_();
+        cachePutChunked_(APP_CONFIG.CACHE.PUBLIC_KEY, cached, APP_CONFIG.CACHE.PUBLIC_TTL_SEC);
+      }
+      return jsonOutput_(Object.assign({ ok: true }, cached));
+    }
+
+    return HtmlService.createHtmlOutput(
+      '<meta name="viewport" content="width=device-width,initial-scale=1">' +
+      '<body style="font-family:system-ui,sans-serif;padding:40px;background:#f6f4ef;color:#132a2e">' +
+      '<h1>PatraSetu API</h1>' +
+      '<p>This endpoint serves the PatraSetu web app for Samagra Shiksha / DIET Saru, Chamba.</p>' +
+      '</body>'
+    ).setTitle('PatraSetu API');
+  } catch (err) {
+    return jsonOutput_({ ok: false, error: cleanError_(err) });
+  }
+}
+
+function doPost(e) {
+  try {
+    const raw = e && e.postData && typeof e.postData.contents === 'string' ? e.postData.contents : '';
+    const req = parseJsonSafe_(raw, null);
+    if (!req || typeof req.action !== 'string') {
+      return jsonOutput_({ ok: false, error: 'Invalid JSON request.' });
+    }
+    const action = req.action;
+    const payload = req.payload || {};
+
+    // Unauthenticated auth routes
+    if (action === 'auth.requestOtp') return jsonOutput_({ ok: true, result: requestOtp_(payload.email) });
+    if (action === 'auth.verifyOtp') return jsonOutput_({ ok: true, result: verifyOtp_(payload.email, payload.otp) });
+    if (action === 'auth.signOut') return jsonOutput_({ ok: true, result: signOut_(req.session) });
+
+    // Passive poll: do NOT extend idle session TTL
+    if (action === 'sync.stamp') {
+      getSession_(req.session, false);
+      return jsonOutput_({ ok: true, result: { stamp: getChangeStamp() } });
+    }
+
+    // Authenticated workspace routes (refresh sliding idle TTL)
+    const ctx = getSession_(req.session, true);
+    const routes = {
+      'auth.switchOffice': function () { return switchActiveOffice_(ctx.token, payload.officeId); },
+      'workspace.bootstrap': function () { return getWorkspaceBootstrap_(ctx); },
+      'inward.save': function () { return saveInwardEntry_(ctx, payload); },
+      'inward.verifyOcr': function () { return verifyInwardOcr_(ctx, payload); },
+      'verbal.save': function () { return saveVerbalDirection_(ctx, payload); },
+      'verbal.status': function () { return updateVerbalStatus_(ctx, payload); },
+      'outward.dispatch': function () { return saveOutwardDispatch_(ctx, payload); },
+      'outward.recipientStatus': function () { return updateRecipientStatus_(ctx, payload); },
+      'search.archive': function () { return searchOfficeArchive_(ctx, payload); },
+      'ai.ocrInward': function () { return ocrInwardScan_(ctx, payload); },
+      'ai.draft': function () { return generateAiDraft_(ctx, payload); },
+      'draft.approve': function () { return approveDraft_(ctx, payload); },
+      'office.saveLetterhead': function () { return saveOfficeLetterhead_(ctx, payload); },
+      'intervention.save': function () { return saveIntervention_(ctx, payload); },
+      'people.addMembership': function () { return addPersonMembership_(ctx, payload); }
+    };
+
+    if (!Object.prototype.hasOwnProperty.call(routes, action)) {
+      return jsonOutput_({ ok: false, error: 'Unknown action: ' + action });
+    }
+    const result = routes[action]();
+    return jsonOutput_({ ok: true, result: result });
+  } catch (err) {
+    return jsonOutput_({ ok: false, error: cleanError_(err) });
+  }
+}
+
+/**
+ * Installs the 5-minute atomic public feed warm-up trigger. Safe to re-run.
+ */
+function installWarmupTrigger() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === APP_CONFIG.WARMUP.HANDLER) ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger(APP_CONFIG.WARMUP.HANDLER)
+    .timeBased()
+    .everyMinutes(APP_CONFIG.WARMUP.INTERVAL_MINUTES)
+    .create();
+  warmPublicCache();
+}

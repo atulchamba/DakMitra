@@ -1,0 +1,55 @@
+name: Sync Apps Script
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps-script/**'
+      - '.clasp.json'
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: 'Also publish a new version to existing Web App deployment'
+        type: boolean
+        default: false
+
+concurrency:
+  group: patrasetu-apps-script-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install clasp
+        run: npm install -g @google/clasp@3.4.1
+      - name: Load Google credentials
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: |
+          if [ -z "$CLASPRC_JSON" ]; then
+            echo "::error::Missing CLASPRC_JSON repository secret."
+            exit 1
+          fi
+          printf '%s' "$CLASPRC_JSON" > "$HOME/.clasprc.json"
+      - name: Push apps-script to Google Apps Script
+        run: clasp push --force
+      - name: Deploy new version
+        if: >-
+          (github.event_name == 'workflow_dispatch' && inputs.deploy) ||
+          (github.event_name == 'push' && vars.AUTO_DEPLOY == 'true')
+        env:
+          DEPLOYMENT_ID: ${{ vars.DEPLOYMENT_ID }}
+        run: |
+          if [ -z "$DEPLOYMENT_ID" ]; then
+            echo "::error::Missing DEPLOYMENT_ID repository variable."
+            exit 1
+          fi
+          clasp create-deployment --deploymentId "$DEPLOYMENT_ID" --description "PatraSetu ${GITHUB_SHA::7}"
+      - name: Cleanup credentials
+        if: always()
+        run: rm -f "$HOME/.clasprc.json"

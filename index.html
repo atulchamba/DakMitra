@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>PatraSetu · Multi-Office Diary, Dispatch &amp; Circulars Portal</title>
+  <meta name="description" content="PatraSetu connects Samagra Shiksha Chamba, DIET Saru, and block BPO/BEEO offices with inward/outward registers, verbal directions, OCR pre-fill, AI drafting, and public circulars.">
+  <meta name="theme-color" content="#132a2e">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://script.google.com https://script.googleusercontent.com; manifest-src 'self'; base-uri 'none'; object-src 'none'">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;700&family=Noto+Sans+Devanagari:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="styles.css">
+  <script src="site-config.js" defer></script>
+  <script src="demo-data.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#mainContent">Skip to content</a>
+
+  <header class="topbar no-print">
+    <a class="brand" href="#public" id="brandHome">
+      <img src="icons/icon-192.png" alt="PatraSetu emblem" width="36" height="36">
+      <div class="brand-text">
+        <div class="brand-title">PatraSetu <span class="demo-dot" id="modeBadge">Demo</span></div>
+        <div class="brand-sub">Samagra Shiksha · DIET Saru, Chamba (H.P.)</div>
+      </div>
+    </a>
+
+    <div class="topbar-actions">
+      <select id="officeSwitcher" class="office-switcher" aria-label="Active office" hidden></select>
+      <button type="button" class="btn btn-secondary btn-sm" id="installBtn" hidden>Install</button>
+      <button type="button" class="btn btn-seal btn-sm" id="authBtn">Sign in (OTP)</button>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    <nav class="rail no-print" id="sideNav" aria-label="Workspace navigation"></nav>
+    <main class="main-content" id="mainContent" tabindex="-1"></main>
+  </div>
+
+  <nav class="bottom-nav no-print" id="bottomNav" aria-label="Mobile navigation"></nav>
+
+  <!-- Email + OTP Sign-In Modal -->
+  <div class="backdrop" id="authModal" role="dialog" aria-modal="true" aria-labelledby="authTitle" hidden>
+    <div class="modal">
+      <div class="panel-head">
+        <h2 id="authTitle">Sign in with Email OTP</h2>
+        <button type="button" class="btn btn-ghost btn-sm" id="closeAuthBtn" aria-label="Close sign-in">✕</button>
+      </div>
+      <p class="small muted" id="authHint">Enter your registered office email to receive a 6-digit one-time code. One email can access multiple offices.</p>
+
+      <div id="otpStepEmail">
+        <div class="field" style="margin:14px 0">
+          <label for="loginEmail">Registered email</label>
+          <input id="loginEmail" type="email" placeholder="name@office.gov.in" autocomplete="email">
+        </div>
+        <button type="button" class="btn btn-seal" id="sendOtpBtn" style="width:100%">Send 6-digit OTP</button>
+        <p class="tiny muted" id="demoLoginHint" style="margin-top:10px"></p>
+      </div>
+
+      <div id="otpStepCode" hidden>
+        <div class="field" style="margin:14px 0">
+          <label for="loginOtp">6-digit code sent to <span id="otpTargetEmail"></span></label>
+          <input id="loginOtp" class="mono" type="text" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="one-time-code">
+        </div>
+        <button type="button" class="btn btn-sage" id="verifyOtpBtn" style="width:100%">Verify &amp; Open Desk</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="backOtpBtn" style="width:100%;margin-top:8px">Change email</button>
+      </div>
+
+      <p class="field-warn" id="authError" role="alert"></p>
+    </div>
+  </div>
+
+  <!-- Slide-Over Detail Drawer -->
+  <div class="drawer-backdrop" id="drawerBackdrop" hidden>
+    <aside class="drawer" role="dialog" aria-modal="true" aria-label="Record details">
+      <div class="panel-head">
+        <h2 id="drawerTitle">Details</h2>
+        <button type="button" class="btn btn-ghost btn-sm" id="closeDrawerBtn" aria-label="Close details">✕</button>
+      </div>
+      <div id="drawerBody"></div>
+    </aside>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

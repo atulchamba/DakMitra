@@ -1,0 +1,308 @@
+/**
+ * PatraSetu — Central Configuration & Declarative Google Sheets Schema
+ * Clean-room architecture for multi-office district nodal correspondence
+ * (Samagra Shiksha Chamba / DIET Saru + 15 Block BPO & BEEO pilot offices).
+ *
+ * All secrets (GEMINI_API_KEY, DATABASE_ID, ROOT_FOLDER_ID, etc.) live in
+ * Apps Script Project Properties — never in this file or GitHub.
+ */
+
+const APP_CONFIG = {
+  NAME: 'PatraSetu',
+  DISTRICT: 'Chamba',
+  STATE: 'Himachal Pradesh',
+  TIME_ZONE: 'Asia/Kolkata',
+  DEFAULT_LOCALE: 'en-IN',
+  MAX_UPLOAD_BYTES: 10 * 1024 * 1024, // 10 MB per scan/attachment
+  ALLOWED_MIMES: [
+    'application/pdf',
+    'image/jpeg',
+    'image/png',
+    'image/webp',
+    'application/msword',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'application/vnd.ms-excel',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'text/plain',
+    'text/csv'
+  ],
+  OTP: {
+    DIGITS: 6,
+    TTL_SECONDS: 600,          // 10 minutes
+    RESEND_COOLDOWN_SEC: 60,   // 1 minute between OTP emails
+    MAX_ATTEMPTS: 5,
+    CACHE_PREFIX: 'PS_OTP_'
+  },
+  SESSION: {
+    TTL_SECONDS: 21600,        // 6 hours sliding on REAL user actions only (not changeStamp polls)
+    MAX_AGE_MS: 14 * 3600000,  // 14 hours hard absolute cap
+    CACHE_PREFIX: 'PS_SESS_'
+  },
+  CACHE: {
+    PUBLIC_KEY: 'PS_PUBLIC_FEED_V1',
+    PUBLIC_TTL_SEC: 900,       // 15 minutes (warmed every 5 min atomically)
+    CHUNK_CHARS: 25000,        // Safe for 3-byte Devanagari UTF-8 under 100 KB CacheService limit
+    MAX_CHUNKS: 40,
+    CHANGE_STAMP_KEY: 'PS_CHANGE_STAMP',
+    CHANGE_STAMP_TTL_SEC: 21600
+  },
+  WARMUP: {
+    HANDLER: 'warmPublicCache',
+    INTERVAL_MINUTES: 5
+  },
+  GEMINI: {
+    DEFAULT_MODEL: 'gemini-2.5-flash',
+    FALLBACK_MODELS: ['gemini-2.0-flash', 'gemini-1.5-flash'],
+    ENDPOINT_BASE: 'https://generativelanguage.googleapis.com/v1beta/models/'
+  }
+};
+
+/**
+ * Enumerations shared across API validation and Sheet seeding.
+ */
+const ENUMS = {
+  OFFICE_TYPES: ['District', 'DIET', 'BPO', 'BEEO', 'Cluster', 'School'],
+  ROLES: ['Clerk', 'Coordinator', 'Assistant', 'Officer', 'Admin'],
+  MANUAL_FORMATS: [
+    'Letter',
+    'Office Memorandum',
+    'Office Order',
+    'D.O. Letter',
+    'U.O. Note',
+    'Endorsement'
+  ],
+  PRIORITIES: ['Most Immediate', 'Immediate', 'Urgent', 'Time-bound', 'Ordinary'],
+  PRIORITY_DAYS: {
+    'Most Immediate': 0,
+    'Immediate': 0,
+    'Time-bound': 1,
+    'Urgent': 1,
+    'Ordinary': 3
+  },
+  INWARD_MODES: ['Email', 'Post', 'By hand', 'WhatsApp/Digital', 'Fax', 'Other'],
+  DISPATCH_MODES: ['Portal + Email', 'Email', 'By hand', 'Post', 'Registered post', 'Speed post'],
+  RECIPIENT_STATUSES: ['Sent', 'Received', 'Replied', 'Accepted', 'Returned'],
+  VERBAL_STATUSES: ['Open', 'Done', 'Converted'],
+  DRAFT_STATUSES: ['Draft', 'Pending Approval', 'Approved', 'Dispatched'],
+  VISIBILITY: ['Internal', 'Public']
+};
+
+/**
+ * Normalized Google Sheets schema (one master spreadsheet, 13 tabs).
+ * Text columns explicitly formatted as '@' so phone numbers, UDISE codes,
+ * diary/dispatch numbers, and leading zeros are never corrupted by Sheets.
+ */
+const SCHEMA = {
+  Offices: {
+    name: 'Offices',
+    textCols: ['OfficeId', 'ParentOfficeId', 'Code', 'BlockName', 'Phone'],
+    headers: [
+      'OfficeId', 'OfficeName', 'ShortName', 'OfficeType', 'BlockName',
+      'ParentOfficeId', 'Code', 'PrimaryColor', 'AccentColor',
+      'LetterheadTitle', 'LetterheadSubtitle', 'Address', 'Phone',
+      'Email', 'LogoUrl', 'DriveFolderId', 'Active', 'UpdatedAt'
+    ]
+  },
+  People: {
+    name: 'People',
+    textCols: ['PersonId', 'Phone'],
+    headers: [
+      'PersonId', 'FullName', 'Email', 'Phone', 'Designation',
+      'Active', 'CreatedAt', 'UpdatedAt'
+    ]
+  },
+  Memberships: {
+    name: 'Memberships',
+    textCols: ['MembershipId', 'PersonId', 'OfficeId'],
+    headers: [
+      'MembershipId', 'PersonId', 'Email', 'OfficeId', 'Role',
+      'TitleAtOffice', 'IsPrimary', 'CanApproveDraft', 'Active', 'AddedAt'
+    ]
+  },
+  Interventions: {
+    name: 'Interventions',
+    textCols: ['InterventionId', 'OfficeId', 'Code', 'DriveFolderId'],
+    headers: [
+      'InterventionId', 'OfficeId', 'Code', 'Name', 'CoordinatorEmail',
+      'CoordinatorName', 'AssistantEmail', 'AssistantName',
+      'DriveFolderId', 'Description', 'Active', 'UpdatedAt'
+    ]
+  },
+  InwardRegister: {
+    name: 'InwardRegister',
+    textCols: ['EntryId', 'OfficeId', 'Year', 'DiaryNo', 'LetterNo', 'DriveFileId', 'InterventionId'],
+    headers: [
+      'EntryId', 'OfficeId', 'Year', 'DiaryNo', 'ReceivedDate', 'Mode',
+      'SenderName', 'SenderOffice', 'LetterNo', 'LetterDate', 'Subject',
+      'InterventionId', 'Priority', 'DueDate', 'AssignedToEmail',
+      'Status', 'Visibility', 'DriveFileId', 'FileName', 'FileUrl',
+      'ExtractedText', 'OcrSource', 'OcrReviewedBy', 'OcrReviewedAt',
+      'Remarks', 'CreatedBy', 'CreatedAt', 'UpdatedAt'
+    ]
+  },
+  OutwardRegister: {
+    name: 'OutwardRegister',
+    textCols: ['DispatchId', 'OfficeId', 'Year', 'DispatchNo', 'RefNo', 'LinkedInwardId', 'DraftId', 'InterventionId', 'DriveFileId'],
+    headers: [
+      'DispatchId', 'OfficeId', 'Year', 'DispatchNo', 'DispatchDate',
+      'Format', 'RefNo', 'Subject', 'InterventionId', 'LinkedInwardId',
+      'DraftId', 'Priority', 'ReplyDueDate', 'Mode', 'Visibility',
+      'Summary', 'BodyText', 'ExtractedText', 'ApprovedBy', 'ApprovedAt',
+      'DriveFileId', 'PdfUrl', 'CreatedBy', 'CreatedAt', 'UpdatedAt'
+    ]
+  },
+  DispatchRecipients: {
+    name: 'DispatchRecipients',
+    textCols: ['RowId', 'DispatchId', 'RecipientOfficeId', 'ReplyFileId'],
+    headers: [
+      'RowId', 'DispatchId', 'SenderOfficeId', 'RecipientOfficeId',
+      'RecipientName', 'IsCopyTo', 'Status', 'ReceivedAt', 'RepliedAt',
+      'ReplyNote', 'ReplyFileId', 'ReplyFileUrl', 'DecisionBy',
+      'DecisionAt', 'DecisionNote', 'UpdatedAt'
+    ]
+  },
+  VerbalDirections: {
+    name: 'VerbalDirections',
+    textCols: ['DirectionId', 'OfficeId', 'InterventionId', 'ConvertedRefId'],
+    headers: [
+      'DirectionId', 'OfficeId', 'WhoName', 'WhoEmail', 'What',
+      'DueDate', 'Priority', 'InterventionId', 'Status',
+      'ConvertedType', 'ConvertedRefId', 'CompletionNote',
+      'CreatedBy', 'CreatedAt', 'UpdatedAt'
+    ]
+  },
+  Drafts: {
+    name: 'Drafts',
+    textCols: ['DraftId', 'OfficeId', 'InterventionId', 'LinkedInwardId', 'ApprovedPdfFileId'],
+    headers: [
+      'DraftId', 'OfficeId', 'Format', 'InterventionId', 'LinkedInwardId',
+      'Subject', 'AddresseeText', 'CopyToText', 'RefContext', 'KeyPoints',
+      'BodyText', 'SignatoryName', 'SignatoryDesignation', 'Status',
+      'AiModel', 'ApprovedBy', 'ApprovedAt', 'ApprovedPdfFileId',
+      'ApprovedPdfUrl', 'CreatedBy', 'CreatedAt', 'UpdatedAt'
+    ]
+  },
+  Categories: {
+    name: 'Categories',
+    textCols: ['CategoryId'],
+    headers: ['CategoryId', 'Name', 'SortOrder', 'Active']
+  },
+  Bookmarks: {
+    name: 'Bookmarks',
+    textCols: ['BookmarkId', 'PersonId', 'TargetId'],
+    headers: ['BookmarkId', 'PersonId', 'TargetType', 'TargetId', 'CreatedAt']
+  },
+  AuditLog: {
+    name: 'AuditLog',
+    textCols: ['LogId', 'OfficeId', 'TargetId'],
+    headers: ['LogId', 'Timestamp', 'ActorEmail', 'OfficeId', 'Action', 'TargetType', 'TargetId', 'Details']
+  },
+  AppMeta: {
+    name: 'AppMeta',
+    textCols: ['Key', 'Value'],
+    headers: ['Key', 'Value', 'UpdatedAt']
+  }
+};
+
+/**
+ * Pilot office seed definitions:
+ * DPO-cum-Deputy Director (Quality), DIET Saru, and 15 BPO + BEEO block pairs
+ * covering all 15 Educational Blocks of District Chamba, Himachal Pradesh.
+ */
+function getSeedOffices_() {
+  const district = [
+    {
+      OfficeId: 'off-dpo-chamba',
+      OfficeName: 'DPO-cum-Deputy Director (Quality), Samagra Shiksha Chamba',
+      ShortName: 'DPO Chamba',
+      OfficeType: 'District',
+      BlockName: 'District HQ',
+      ParentOfficeId: '',
+      Code: 'DPO-CBA',
+      PrimaryColor: '#132a2e',
+      AccentColor: '#b5452e',
+      LetterheadTitle: 'Office of the District Project Officer-cum-Deputy Director (Quality)',
+      LetterheadSubtitle: 'Samagra Shiksha · District Chamba, Himachal Pradesh',
+      Address: 'Located at DIET Campus, Saru, Distt. Chamba (H.P.) 176314'
+    },
+    {
+      OfficeId: 'off-diet-saru',
+      OfficeName: 'DIET Saru (Chamba)',
+      ShortName: 'DIET Saru',
+      OfficeType: 'DIET',
+      BlockName: 'District HQ',
+      ParentOfficeId: 'off-dpo-chamba',
+      Code: 'DIET-SRU',
+      PrimaryColor: '#1e3a5f',
+      AccentColor: '#c26d2d',
+      LetterheadTitle: 'District Institute of Education and Training (DIET)',
+      LetterheadSubtitle: 'Saru, District Chamba, Himachal Pradesh',
+      Address: 'V.P.O. Saru, Tehsil & Distt. Chamba (H.P.) 176314'
+    }
+  ];
+
+  const blocks = [
+    'Banikhet',
+    'Bharmour',
+    'Chamba',
+    'Chowari',
+    'Garola',
+    'Gehra',
+    'Hardaspura',
+    'Kalhel',
+    'Kiani',
+    'Mehla',
+    'Pangi',
+    'Salooni',
+    'Sihunta',
+    'Sundla',
+    'Tissa'
+  ];
+
+  const blockOffices = [];
+  blocks.forEach(function (blk, idx) {
+    const num = String(idx + 1).padStart(2, '0');
+    const slug = blk.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    blockOffices.push({
+      OfficeId: 'off-bpo-' + num,
+      OfficeName: 'BPO ' + blk,
+      ShortName: 'BPO ' + blk,
+      OfficeType: 'BPO',
+      BlockName: blk,
+      ParentOfficeId: 'off-dpo-chamba',
+      Code: 'BPO-' + num + '-' + slug.slice(0, 4).toUpperCase(),
+      PrimaryColor: '#1b4332',
+      AccentColor: '#a47148',
+      LetterheadTitle: 'Office of the Block Project Officer (Samagra Shiksha)',
+      LetterheadSubtitle: 'Education Block ' + blk + ', District Chamba (H.P.)',
+      Address: blk + ', Distt. Chamba, Himachal Pradesh'
+    });
+    blockOffices.push({
+      OfficeId: 'off-beeo-' + num,
+      OfficeName: 'BEEO ' + blk,
+      ShortName: 'BEEO ' + blk,
+      OfficeType: 'BEEO',
+      BlockName: blk,
+      ParentOfficeId: 'off-dpo-chamba',
+      Code: 'BEEO-' + num + '-' + slug.slice(0, 4).toUpperCase(),
+      PrimaryColor: '#2d3a4b',
+      AccentColor: '#9a3412',
+      LetterheadTitle: 'Office of the Block Elementary Education Officer',
+      LetterheadSubtitle: 'Education Block ' + blk + ', District Chamba (H.P.)',
+      Address: blk + ', Distt. Chamba, Himachal Pradesh'
+    });
+  });
+
+  return district.concat(blockOffices);
+}
+
+const DEFAULT_CATEGORIES = [
+  'Circulars & Instructions',
+  'Academic & Training',
+  'FLN & Pedagogy',
+  'Finance & Grants',
+  'Infrastructure & Civil Works',
+  'Meetings & Proceedings',
+  'Staff & Establishment',
+  'Miscellaneous'
+];
