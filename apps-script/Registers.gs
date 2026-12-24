@@ -45,6 +45,8 @@ function getWorkspaceBootstrap_(ctx) {
   });
 
   // Incoming letters dispatched TO this office from other offices
+  const officesById = {};
+  allOffices.forEach(function (o) { officesById[o.OfficeId] = o; });
   const allOutwardById = {};
   readRecords_('OutwardRegister').forEach(function (o) { allOutwardById[o.DispatchId] = o; });
   const incomingDispatches = allRecipients
@@ -52,14 +54,22 @@ function getWorkspaceBootstrap_(ctx) {
     .map(function (rec) {
       const parent = allOutwardById[rec.DispatchId];
       if (!parent) return null;
+      const senderOff = officesById[rec.SenderOfficeId];
       return {
         rowId: rec.RowId,
         dispatchId: rec.DispatchId,
         senderOfficeId: rec.SenderOfficeId,
+        senderOfficeName: senderOff ? (senderOff.OfficeName || senderOff.ShortName) : rec.SenderOfficeId,
         dispatchNo: parent.DispatchNo,
         dispatchDate: parent.DispatchDate,
+        refNo: parent.RefNo,
         format: parent.Format,
         subject: parent.Subject,
+        interventionId: parent.InterventionId,
+        summary: parent.Summary,
+        bodyText: String(parent.BodyText || '').slice(0, 2000),
+        extractedText: String(parent.ExtractedText || '').slice(0, 2000),
+        driveFileId: parent.DriveFileId,
         replyDueDate: parent.ReplyDueDate,
         priority: parent.Priority,
         pdfUrl: parent.PdfUrl,

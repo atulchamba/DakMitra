@@ -39,6 +39,11 @@
       bodyText: '',
       signatoryName: '',
       signatoryDesignation: '',
+      linkedInwardId: '',
+      linkedDispatchId: '',
+      refContext: '',
+      showAllOfficeLetters: false,
+      refFile: null,
       draftId: '',
       status: ''
     },
@@ -192,6 +197,13 @@
     state.session = null;
     state.user = null;
     state.memberships = [];
+    state.draftForm.linkedInwardId = '';
+    state.draftForm.linkedDispatchId = '';
+    state.draftForm.refContext = '';
+    state.draftForm.showAllOfficeLetters = false;
+    state.draftForm.refFile = null;
+    state.draftForm.draftId = '';
+    state.draftForm.status = '';
     saveLiveSession();
   }
 
@@ -1102,6 +1114,101 @@
     return map[fmt] || map.Letter;
   }
 
+  function getDraftReferenceOptions() {
+    const email = String((state.user && state.user.email) || '').trim().toLowerCase();
+    const ints = officeInts();
+    const myIntIds = new Set(
+      ints
+        .filter((i) => {
+          const coord = String(i.CoordinatorEmail || '').trim().toLowerCase();
+          const asst = String(i.AssistantEmail || '').trim().toLowerCase();
+          return !!email && (coord === email || asst === email);
+        })
+        .map((i) => i.InterventionId)
+    );
+
+    const mine = [];
+    const others = [];
+
+    (state.data.inward || [])
+      .filter((r) => r.OfficeId === state.activeOfficeId)
+      .forEach((r) => {
+        const assigned = String(r.AssignedToEmail || '').trim().toLowerCase();
+        const created = String(r.CreatedBy || '').trim().toLowerCase();
+        const isRelated = !!email && (
+          assigned === email ||
+          created === email ||
+          (r.InterventionId && myIntIds.has(r.InterventionId))
+        );
+        const item = {
+          key: 'inward:' + r.EntryId,
+          kind: 'inward',
+          id: r.EntryId,
+          numberLabel: r.DiaryNo ? ('Diary ' + r.DiaryNo) : 'Inward',
+          letterNo: r.LetterNo || '',
+          date: r.ReceivedDate || r.LetterDate || '',
+          letterDate: r.LetterDate || '',
+          senderName: r.SenderName || '',
+          senderOffice: r.SenderOffice || '',
+          subject: r.Subject || '',
+          interventionId: r.InterventionId || '',
+          fileUrl: r.FileUrl || '',
+          hasText: String(r.ExtractedText || '').trim().length >= 20,
+          hasFile: !!(r.DriveFileId || r.FileUrl),
+          excerpt: String(r.ExtractedText || r.Remarks || '').trim().slice(0, 180)
+        };
+        if (isRelated) mine.push(item);
+        else others.push(item);
+      });
+
+    (state.data.incomingDispatches || []).forEach((d) => {
+      const senderOff = officeById(d.senderOfficeId);
+      const senderLabel = d.senderOfficeName || (senderOff ? (senderOff.OfficeName || senderOff.ShortName) : d.senderOfficeId);
+      const isRelated = !!(d.interventionId && myIntIds.has(d.interventionId));
+      const item = {
+        key: 'dispatch:' + d.dispatchId,
+        kind: 'dispatch',
+        id: d.dispatchId,
+        numberLabel: d.dispatchNo ? ('Dispatch ' + d.dispatchNo) : 'Incoming Dispatch',
+        letterNo: d.refNo || '',
+        date: d.dispatchDate || '',
+        letterDate: d.dispatchDate || '',
+        senderName: '',
+        senderOffice: senderLabel || '',
+        subject: d.subject || '',
+        interventionId: d.interventionId || '',
+        fileUrl: d.pdfUrl || '',
+        hasText: String(d.bodyText || d.extractedText || d.summary || '').trim().length >= 20,
+        hasFile: !!(d.driveFileId || d.pdfUrl),
+        excerpt: String(d.summary || d.bodyText || d.extractedText || '').trim().slice(0, 180)
+      };
+      if (isRelated) mine.push(item);
+      else others.push(item);
+    });
+
+    const byDateDesc = (a, b) => String(b.date || '').localeCompare(String(a.date || ''));
+    mine.sort(byDateDesc);
+    others.sort(byDateDesc);
+    return { mine, others, total: mine.length + others.length };
+  }
+
+  function formatRefOptionLabel(item) {
+    const sender = item.senderOffice || item.senderName || 'Unknown sender';
+    const dt = item.date ? ` (${fmtDate(item.date)})` : '';
+    const subj = item.subject ? item.subject.slice(0, 62) + (item.subject.length > 62 ? '…' : '') : '(No subject)';
+    return `[${item.numberLabel}] ${subj} — ${sender}${dt}`;
+  }
+
+  function buildRefContextString(item) {
+    if (!item) return '';
+    const parts = [item.numberLabel];
+    if (item.letterNo) parts.push('Letter No. ' + item.letterNo);
+    if (item.letterDate || item.date) parts.push('dt. ' + fmtDate(item.letterDate || item.date));
+    const from = item.senderOffice || item.senderName;
+    if (from) parts.push('From: ' + from);
+    return parts.join(' | ');
+  }
+
   function renderDraft() {
     const off = activeOffice();
     const df = state.draftForm;
@@ -1110,11 +1217,28 @@
       df.signatoryDesignation = off.LetterheadTitle.replace(/^Office of the\s+/i, '');
     }
 
+    const refOpts = getDraftReferenceOptions();
+    const selectedKey = df.linkedInwardId
+      ? ('inward:' + df.linkedInwardId)
+      : (df.linkedDispatchId ? ('dispatch:' + df.linkedDispatchId) : '');
+    const allItems = refOpts.mine.concat(refOpts.others);
+    const selectedItem = selectedKey ? allItems.find((x) => x.key === selectedKey) || null : null;
+    const autoFallbackAll = refOpts.mine.length === 0 && refOpts.others.length > 0;
+    const showOthers = df.showAllOfficeLetters || autoFallbackAll || (selectedItem && refOpts.others.some((x) => x.key === selectedItem.key));
+    const hasAnyRef = !!(selectedItem || df.refFile);
+    const refFileSize = df.refFile && df.refFile.size ? ` (${Math.max(1, Math.round(df.refFile.size / 1024))} KB)` : '';
+
+    const selectHtml = `
+      <option value="">-- None (draft from scratch) --</option>
+      ${refOpts.mine.length ? `<optgroup label="My letters &amp; coordinator interventions (${refOpts.mine.length})">${refOpts.mine.map((item) => `<option value="${esc(item.key)}"${selectedKey === item.key ? ' selected' : ''}>${esc(formatRefOptionLabel(item))}</option>`).join('')}</optgroup>` : ''}
+      ${showOthers && refOpts.others.length ? `<optgroup label="${autoFallbackAll ? 'Office received letters (none assigned to you yet)' : 'Other office received letters'} (${refOpts.others.length})">${refOpts.others.map((item) => `<option value="${esc(item.key)}"${selectedKey === item.key ? ' selected' : ''}>${esc(formatRefOptionLabel(item))}</option>`).join('')}</optgroup>` : ''}
+    `;
+
     $('mainContent').innerHTML = `
       <div class="view-head no-print">
         <div>
           <h1>AI Draft &amp; Letterhead Studio</h1>
-          <p>Draft in all 6 HP Office Manual formats. Every draft requires human approval before dispatching or exporting the coloured office PDF.</p>
+          <p>Choose a received letter or upload a file to draft an AI reply in any of the 6 HP Office Manual formats. Every draft requires human approval before dispatching or exporting PDF.</p>
         </div>
         <div class="head-actions">
           <button type="button" class="btn btn-sage btn-sm" id="approveDraftBtn">✓ Approve Draft</button>
@@ -1125,6 +1249,38 @@
 
       <div class="two-col">
         <section class="panel no-print">
+          <div class="ref-picker-box">
+            <div class="ref-picker-head">
+              <label for="dfRefSelect">Reply to / Reference letter</label>
+              ${refOpts.others.length && !autoFallbackAll ? `<label class="ref-toggle"><input type="checkbox" id="dfShowAllRef"${df.showAllOfficeLetters ? ' checked' : ''}> Show all office letters (${refOpts.total})</label>` : ''}
+            </div>
+            <select id="dfRefSelect" aria-label="Choose a received letter">${selectHtml}</select>
+            ${refOpts.total === 0 ? '<p class="tiny muted" style="margin:6px 0 0">No received letters logged for this office yet — you can upload a file below.</p>' : ''}
+
+            <div class="ref-upload-row">
+              <label class="btn btn-secondary btn-sm ref-file-label" for="dfRefFile">📎 Upload letter / file</label>
+              <input id="dfRefFile" type="file" accept=".pdf,image/jpeg,image/png,image/webp,text/plain" hidden>
+              ${df.refFile
+                ? `<span class="ref-file-chip" title="${esc(df.refFile.name)}"><span>${esc(df.refFile.name + refFileSize)}</span><button type="button" id="dfClearFileBtn" aria-label="Remove uploaded file">✕</button></span>`
+                : '<span class="tiny muted">Optional PDF, JPG, PNG, WebP, or TXT (up to 10 MB)</span>'}
+            </div>
+
+            ${selectedItem ? `
+              <div class="ref-meta-card">
+                <div><strong>${esc(selectedItem.numberLabel)}</strong>${selectedItem.letterNo ? ' · Letter No. ' + esc(selectedItem.letterNo) : ''}${selectedItem.date ? ' · ' + esc(fmtDate(selectedItem.date)) : ''}</div>
+                <div>${esc(selectedItem.subject || '(No subject)')}</div>
+                <div class="tiny muted">From: ${esc([selectedItem.senderName, selectedItem.senderOffice].filter(Boolean).join(', ') || 'Unknown')}${selectedItem.interventionId ? ' · ' + esc(intName(selectedItem.interventionId) || selectedItem.interventionId) : ''}</div>
+                <div class="ref-meta-actions">
+                  ${selectedItem.hasText
+                    ? '<span class="badge b-sage">OCR / text ready for AI</span>'
+                    : (selectedItem.hasFile ? '<span class="badge b-info">AI will read attached scan</span>' : '<span class="badge b-neutral">Metadata only</span>')}
+                  ${safeUrl(selectedItem.fileUrl) && selectedItem.fileUrl !== '#demo-preview' ? `<a class="tiny" href="${esc(safeUrl(selectedItem.fileUrl))}" target="_blank" rel="noopener">Open scan ↗</a>` : ''}
+                  <button type="button" class="btn btn-ghost btn-sm" id="dfClearRefBtn" style="padding:2px 8px;font-size:11.5px;margin-left:auto">Clear</button>
+                </div>
+              </div>
+            ` : ''}
+          </div>
+
           <div class="field" style="margin-bottom:10px">
             <label>Official Manual Format</label>
             <div class="chips" id="fmtChips">
@@ -1132,7 +1288,7 @@
             </div>
           </div>
           <div class="field" style="margin-bottom:10px">
-            <label for="dfSubj">Subject</label>
+            <label for="dfSubj">Subject${hasAnyRef ? ' <span class="tiny muted">(optional — AI can fill from reference)</span>' : ''}</label>
             <input id="dfSubj" value="${esc(df.subject)}" placeholder="e.g. Submission of monthly school monitoring reports">
           </div>
           <div class="field" style="margin-bottom:10px">
@@ -1144,10 +1300,10 @@
             <textarea id="dfAddr" style="min-height:58px">${esc(df.addresseeText)}</textarea>
           </div>
           <div class="field" style="margin-bottom:10px">
-            <label for="dfPoints">Key points for AI draft</label>
-            <input id="dfPoints" value="${esc(df.keyPoints)}" placeholder="Brief notes (AI will never invent amounts or dates)">
+            <label for="dfPoints">Instructions / key points for AI ${hasAnyRef ? 'reply' : 'draft'}</label>
+            <input id="dfPoints" value="${esc(df.keyPoints)}" placeholder="e.g. Agree and send compliance by Friday (AI will never invent amounts or dates)">
           </div>
-          <button type="button" class="btn btn-secondary btn-sm" id="genDraftBtn" style="margin-bottom:12px">✦ Generate ${esc(df.format)} draft</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="genDraftBtn" style="margin-bottom:12px">✦ Generate ${hasAnyRef ? ('AI ' + esc(df.format) + ' reply') : (esc(df.format) + ' draft')}</button>
           <div class="field" style="margin-bottom:10px">
             <label for="dfBody">Editable body (human review)</label>
             <textarea id="dfBody" style="min-height:165px">${esc(df.bodyText || sampleDraftText(df.format, df.subject || 'Subject line', df.addresseeText))}</textarea>
@@ -1187,6 +1343,72 @@
       </div>
     `;
 
+    $('dfRefSelect').addEventListener('change', (e) => {
+      const val = e.target.value;
+      df.draftId = '';
+      df.status = '';
+      if (!val) {
+        df.linkedInwardId = '';
+        df.linkedDispatchId = '';
+        df.refContext = '';
+        renderDraft();
+        return;
+      }
+      const chosen = allItems.find((x) => x.key === val);
+      if (!chosen) return;
+      df.linkedInwardId = chosen.kind === 'inward' ? chosen.id : '';
+      df.linkedDispatchId = chosen.kind === 'dispatch' ? chosen.id : '';
+      df.refContext = buildRefContextString(chosen);
+      df.subject = chosen.subject ? ('Reply to: ' + chosen.subject) : df.subject;
+      df.interventionId = chosen.interventionId || df.interventionId;
+      const inferredTo = [chosen.senderName, chosen.senderOffice].filter(Boolean).join('\n');
+      if (inferredTo) df.addresseeText = inferredTo;
+      renderDraft();
+      toast(`Linked ${chosen.numberLabel}. Click Generate to draft your AI reply.`);
+    });
+
+    if ($('dfShowAllRef')) {
+      $('dfShowAllRef').addEventListener('change', (e) => {
+        df.showAllOfficeLetters = e.target.checked;
+        renderDraft();
+      });
+    }
+
+    $('dfRefFile').addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        const read = await readFileAsBase64(file);
+        const ext = String(file.name || '').toLowerCase();
+        const inferredMime = read.mimeType && read.mimeType !== 'application/octet-stream'
+          ? read.mimeType
+          : (ext.endsWith('.pdf') ? 'application/pdf' : ext.endsWith('.txt') ? 'text/plain' : 'image/jpeg');
+        df.refFile = { name: read.name, mimeType: inferredMime, base64: read.base64, size: file.size };
+        df.draftId = '';
+        df.status = '';
+        renderDraft();
+        toast(`Attached "${read.name}" for AI reply drafting.`);
+      } catch (err) {
+        toast(err.message);
+      }
+    });
+
+    if ($('dfClearFileBtn')) {
+      $('dfClearFileBtn').addEventListener('click', () => {
+        df.refFile = null;
+        renderDraft();
+      });
+    }
+
+    if ($('dfClearRefBtn')) {
+      $('dfClearRefBtn').addEventListener('click', () => {
+        df.linkedInwardId = '';
+        df.linkedDispatchId = '';
+        df.refContext = '';
+        renderDraft();
+      });
+    }
+
     $('fmtChips').addEventListener('click', (e) => {
       const b = e.target.closest('[data-fmt]');
       if (!b) return;
@@ -1209,23 +1431,54 @@
 
     $('genDraftBtn').addEventListener('click', () => withBusy($('genDraftBtn'), async () => {
       try {
+        if (!df.subject.trim() && !selectedItem && !df.refFile) {
+          throw new Error('Enter a subject, choose a received letter, or upload a file first.');
+        }
         if (IS_DEMO) {
-          df.bodyText = sampleDraftText(df.format, df.subject || 'Subject pending', df.addresseeText) +
-            (df.keyPoints ? `\n\nKey Points:\n- ${df.keyPoints}` : '');
+          if (!df.subject.trim()) {
+            df.subject = selectedItem && selectedItem.subject
+              ? ('Reply to: ' + selectedItem.subject)
+              : (df.refFile ? ('Reply to: ' + df.refFile.name.replace(/\.[^.]+$/, '')) : 'Official Reply');
+          }
+          const refNote = [
+            selectedItem ? `Reference: ${buildRefContextString(selectedItem)}` : '',
+            df.refFile ? `Uploaded reference: ${df.refFile.name}` : ''
+          ].filter(Boolean).join('\n');
+          df.bodyText = (refNote ? `${refNote}\n\n` : '') +
+            sampleDraftText(df.format, df.subject, df.addresseeText) +
+            (df.keyPoints ? `\n\nKey Points:\n- ${df.keyPoints}` : '') +
+            (selectedItem && selectedItem.excerpt ? `\n\n[Demo context read from letter: "${selectedItem.excerpt}"]` : '');
           df.draftId = 'dft-' + Date.now();
           df.status = 'Pending Approval';
         } else {
           const saved = await apiCall('ai.draft', {
-            format: df.format, subject: df.subject, interventionId: df.interventionId,
-            addresseeText: df.addresseeText, copyToText: df.copyToText, keyPoints: df.keyPoints,
-            signatoryName: df.signatoryName, signatoryDesignation: df.signatoryDesignation
+            format: df.format,
+            subject: df.subject,
+            interventionId: df.interventionId,
+            addresseeText: df.addresseeText,
+            copyToText: df.copyToText,
+            keyPoints: df.keyPoints,
+            signatoryName: df.signatoryName,
+            signatoryDesignation: df.signatoryDesignation,
+            linkedInwardId: df.linkedInwardId,
+            linkedDispatchId: df.linkedDispatchId,
+            refContext: df.refContext,
+            refFile: df.refFile ? {
+              name: df.refFile.name,
+              mimeType: df.refFile.mimeType,
+              base64: df.refFile.base64
+            } : null
           });
           df.draftId = saved.DraftId;
+          df.subject = saved.Subject || df.subject;
+          df.addresseeText = saved.AddresseeText || df.addresseeText;
+          df.interventionId = saved.InterventionId || df.interventionId;
+          df.refContext = saved.RefContext || df.refContext;
           df.bodyText = saved.BodyText;
           df.status = saved.Status;
         }
         renderDraft();
-        toast(`Generated ${df.format} draft — review carefully before approving.`);
+        toast(`Generated ${df.format} ${hasAnyRef ? 'reply' : 'draft'} — review carefully before approving.`);
       } catch (err) { toast(err.message); }
     }));
 
@@ -1237,6 +1490,7 @@
           df.status = 'Approved';
           state.data.drafts.unshift({
             DraftId: id, OfficeId: state.activeOfficeId, Format: df.format,
+            LinkedInwardId: df.linkedInwardId || df.linkedDispatchId || '',
             Subject: df.subject || 'Untitled draft', BodyText: df.bodyText,
             Status: 'Approved', ApprovedBy: state.user.email, ApprovedAt: todayIso()
           });
@@ -1245,9 +1499,20 @@
           let id = df.draftId;
           if (!id) {
             const created = await apiCall('ai.draft', {
-              format: df.format, subject: df.subject || 'Untitled draft',
-              interventionId: df.interventionId, addresseeText: df.addresseeText,
-              copyToText: df.copyToText, keyPoints: df.keyPoints
+              format: df.format,
+              subject: df.subject || 'Untitled draft',
+              interventionId: df.interventionId,
+              addresseeText: df.addresseeText,
+              copyToText: df.copyToText,
+              keyPoints: df.keyPoints,
+              linkedInwardId: df.linkedInwardId,
+              linkedDispatchId: df.linkedDispatchId,
+              refContext: df.refContext,
+              refFile: df.refFile ? {
+                name: df.refFile.name,
+                mimeType: df.refFile.mimeType,
+                base64: df.refFile.base64
+              } : null
             });
             id = created.DraftId;
           }
@@ -1735,6 +2000,10 @@
         state.draftForm.addresseeText = item.WhoName || state.draftForm.addresseeText;
         state.draftForm.interventionId = item.InterventionId || '';
         state.draftForm.keyPoints = item.What;
+        state.draftForm.linkedInwardId = '';
+        state.draftForm.linkedDispatchId = '';
+        state.draftForm.refContext = '';
+        state.draftForm.refFile = null;
         state.draftForm.draftId = '';
         state.draftForm.status = '';
         state.draftForm.bodyText = sampleDraftText('Letter', state.draftForm.subject, state.draftForm.addresseeText);
@@ -1912,6 +2181,13 @@
         state.ocrDraft = null;
         state.searchResultsLive = null;
         state.draftForm.signatoryName = '';
+        state.draftForm.linkedInwardId = '';
+        state.draftForm.linkedDispatchId = '';
+        state.draftForm.refContext = '';
+        state.draftForm.showAllOfficeLetters = false;
+        state.draftForm.refFile = null;
+        state.draftForm.draftId = '';
+        state.draftForm.status = '';
         renderAll();
         toast(`Switched office to ${activeOffice().ShortName}`);
       } catch (err) { toast(err.message); }

@@ -140,13 +140,167 @@ function ocrInwardScan_(ctx, payload) {
   };
 }
 
+function loadDriveInlinePart_(driveFileId) {
+  const id = normalizeText_(driveFileId);
+  if (!id) return null;
+  try {
+    const file = DriveApp.getFileById(id);
+    if (!file) return null;
+    if (file.getSize() > 8 * 1024 * 1024) return null;
+    const mime = normalizeText_(file.getMimeType()).toLowerCase();
+    if (['application/pdf', 'image/jpeg', 'image/png', 'image/webp'].indexOf(mime) === -1) {
+      return null;
+    }
+    return {
+      mimeType: mime,
+      data: Utilities.base64Encode(file.getBlob().getBytes()),
+      name: file.getName()
+    };
+  } catch (e) {
+    return null;
+  }
+}
+
+function loadReferenceLetterContext_(ctx, payload) {
+  const lines = [];
+  const inlineParts = [];
+  const refTags = [];
+  let inferredSubject = '';
+  let inferredAddressee = '';
+  let inferredInterventionId = '';
+
+  const linkedInwardId = normalizeText_(payload.linkedInwardId);
+  const linkedDispatchId = normalizeText_(payload.linkedDispatchId);
+
+  if (linkedInwardId) {
+    const inRow = readRecords_('InwardRegister').find(function (r) {
+      return r.EntryId === linkedInwardId && r.OfficeId === ctx.officeId;
+    });
+    if (!inRow) throw new Error('Selected received letter was not found in your active office.');
+
+    inferredSubject = inRow.Subject ? ('Reply to: ' + inRow.Subject) : '';
+    inferredAddressee = [inRow.SenderName, inRow.SenderOffice].filter(Boolean).join('\n');
+    inferredInterventionId = normalizeText_(inRow.InterventionId);
+    refTags.push(
+      'Diary No. ' + (inRow.DiaryNo || inRow.EntryId) +
+      (inRow.LetterNo ? ' | Letter No. ' + inRow.LetterNo : '') +
+      (inRow.LetterDate ? ' dt. ' + formatDateDisplay_(inRow.LetterDate) : '') +
+      (inRow.SenderOffice || inRow.SenderName ? ' | From: ' + (inRow.SenderOffice || inRow.SenderName) : '')
+    );
+
+    lines.push('=== CHOSEN RECEIVED LETTER (INWARD REGISTER) ===');
+    if (inRow.DiaryNo) lines.push('Diary No.: ' + inRow.DiaryNo + ' (Received: ' + formatDateDisplay_(inRow.ReceivedDate) + ')');
+    if (inRow.LetterNo) lines.push('Letter No.: ' + inRow.LetterNo);
+    if (inRow.LetterDate) lines.push('Letter Date: ' + formatDateDisplay_(inRow.LetterDate));
+    if (inRow.SenderName) lines.push('Sender Name: ' + inRow.SenderName);
+    if (inRow.SenderOffice) lines.push('Sender Office: ' + inRow.SenderOffice);
+    if (inRow.Subject) lines.push('Original Subject: ' + inRow.Subject);
+    if (inRow.DueDate) lines.push('Due Date: ' + formatDateDisplay_(inRow.DueDate));
+    if (inRow.Remarks) lines.push('Clerk Remarks: ' + inRow.Remarks);
+
+    const ocrText = normalizeText_(inRow.ExtractedText);
+    if (ocrText) {
+      lines.push('Extracted Letter Text:\n' + ocrText.slice(0, 16000));
+    }
+    if (inRow.DriveFileId && ocrText.length < 120) {
+      const scanPart = loadDriveInlinePart_(inRow.DriveFileId);
+      if (scanPart) {
+        inlineParts.push({ inlineData: { mimeType: scanPart.mimeType, data: scanPart.data } });
+        lines.push('Note: Full scanned file of the chosen letter is attached for reading.');
+      }
+    }
+  } else if (linkedDispatchId) {
+    const recRow = readRecords_('DispatchRecipients').find(function (rec) {
+      return rec.DispatchId === linkedDispatchId && rec.RecipientOfficeId === ctx.officeId;
+    });
+    if (!recRow) throw new Error('Selected incoming dispatch was not found for your active office.');
+    const parent = readRecords_('OutwardRegister').find(function (o) { return o.DispatchId === linkedDispatchId; });
+    if (!parent) throw new Error('Original dispatch record could not be loaded.');
+    const senderOff = readRecords_('Offices').find(function (o) { return o.OfficeId === recRow.SenderOfficeId; });
+    const senderName = senderOff ? (senderOff.OfficeName || senderOff.ShortName) : recRow.SenderOfficeId;
+
+    inferredSubject = parent.Subject ? ('Reply to: ' + parent.Subject) : '';
+    inferredAddressee = senderName;
+    inferredInterventionId = normalizeText_(parent.InterventionId);
+    refTags.push(
+      'Dispatch No. ' + (parent.DispatchNo || parent.DispatchId) +
+      (parent.DispatchDate ? ' dt. ' + formatDateDisplay_(parent.DispatchDate) : '') +
+      ' | From: ' + senderName
+    );
+
+    lines.push('=== CHOSEN RECEIVED LETTER (INTER-OFFICE DISPATCH) ===');
+    if (parent.DispatchNo) lines.push('Dispatch No.: ' + parent.DispatchNo + ' (Date: ' + formatDateDisplay_(parent.DispatchDate) + ')');
+    if (parent.RefNo) lines.push('Reference No.: ' + parent.RefNo);
+    lines.push('Format: ' + (parent.Format || 'Letter'));
+    lines.push('From Office: ' + senderName);
+    if (parent.Subject) lines.push('Original Subject: ' + parent.Subject);
+    if (parent.ReplyDueDate) lines.push('Reply Due Date: ' + formatDateDisplay_(parent.ReplyDueDate));
+    if (parent.Summary) lines.push('Summary: ' + parent.Summary);
+
+    const combinedText = [normalizeText_(parent.BodyText), normalizeText_(parent.ExtractedText)].filter(Boolean).join('\n\n');
+    if (combinedText) {
+      lines.push('Original Letter Text:\n' + combinedText.slice(0, 16000));
+    }
+    if (parent.DriveFileId && combinedText.length < 120) {
+      const dispPart = loadDriveInlinePart_(parent.DriveFileId);
+      if (dispPart) {
+        inlineParts.push({ inlineData: { mimeType: dispPart.mimeType, data: dispPart.data } });
+        lines.push('Note: Full PDF/scan of the chosen dispatch is attached for reading.');
+      }
+    }
+  }
+
+  const refFile = payload.refFile;
+  if (refFile && refFile.base64) {
+    const mime = normalizeText_(refFile.mimeType || 'application/pdf').toLowerCase();
+    const allowed = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'text/plain'];
+    if (allowed.indexOf(mime) === -1) {
+      throw new Error('Reference upload supports PDF, JPG, PNG, WebP, or TXT files.');
+    }
+    const cleanB64 = String(refFile.base64).replace(/^data:[^;]+;base64,/, '').trim();
+    const approxBytes = Math.floor(cleanB64.length * 0.75);
+    if (approxBytes > APP_CONFIG.MAX_UPLOAD_BYTES) {
+      throw new Error('Uploaded reference file exceeds the 10 MB limit.');
+    }
+    const fileName = normalizeText_(refFile.name || 'uploaded-letter');
+    refTags.push('Uploaded file: ' + fileName);
+    lines.push('=== NEWLY UPLOADED REFERENCE FILE: ' + fileName + ' ===');
+    if (mime === 'text/plain') {
+      const txt = Utilities.newBlob(Utilities.base64Decode(cleanB64), 'text/plain').getDataAsString('UTF-8');
+      lines.push(txt.slice(0, 16000));
+    } else {
+      inlineParts.push({ inlineData: { mimeType: mime, data: cleanB64 } });
+      lines.push('Read the attached uploaded document carefully (English and/or Hindi Devanagari) and draft the response/letter accordingly.');
+    }
+  }
+
+  return {
+    hasReference: lines.length > 0 || inlineParts.length > 0,
+    contextText: lines.join('\n'),
+    inlineParts: inlineParts,
+    refSummary: refTags.join(' ; '),
+    inferredSubject: inferredSubject,
+    inferredAddressee: inferredAddressee,
+    inferredInterventionId: inferredInterventionId
+  };
+}
+
 /**
  * Drafts formal Indian/HP government correspondence in any of the 6 manual formats.
+ * Optionally grounds the draft in a selected received letter and/or a newly uploaded file.
  */
 function generateAiDraft_(ctx, payload) {
   const format = assertInList_(payload.format || 'Letter', ENUMS.MANUAL_FORMATS, 'format');
-  const subject = normalizeText_(payload.subject);
-  if (!subject) throw new Error('Enter a subject before generating a draft.');
+  const ref = loadReferenceLetterContext_(ctx, payload || {});
+  let subject = normalizeText_(payload.subject);
+  const manualRefContext = normalizeText_(payload.refContext);
+  const combinedRefContext = [manualRefContext, ref.refSummary].filter(Boolean).join(' | ');
+  const addresseeText = normalizeText_(payload.addresseeText || ref.inferredAddressee || 'All BPOs / BEEOs, District Chamba');
+  const interventionId = normalizeText_(payload.interventionId || ref.inferredInterventionId);
+
+  if (!subject && !ref.hasReference) {
+    throw new Error('Enter a subject, choose a received letter, or upload a reference file before generating a draft.');
+  }
 
   const formatGuide = {
     'Letter': 'Formal Government Letter with "From:", "To:", "Subject:", "Ref.:", "Sir/Madam,", numbered paragraphs, and "Yours faithfully,".',
@@ -157,30 +311,53 @@ function generateAiDraft_(ctx, payload) {
     'Endorsement': 'Endorsement copying a parent communication with "Copy forwarded to:" numbered list stating "for information / necessary action".'
   }[format];
 
-  const prompt = [
+  const promptLines = [
     'Draft an official Himachal Pradesh Education Department communication in the exact format: ' + format + '.',
     'Format requirements: ' + formatGuide,
     'Issuing office: ' + ctx.activeOffice.officeName,
-    'Subject: ' + subject,
-    'Addressee: ' + normalizeText_(payload.addresseeText || 'All BPOs / BEEOs, District Chamba'),
-    'Reference context: ' + normalizeText_(payload.refContext),
-    'Key points from staff (keep faithful, do not invent facts/dates/amounts): ' + normalizeText_(payload.keyPoints),
-    'Write clean, crisp, ready-to-approve plain text (no markdown symbols like ** or ##).'
-  ].join('\n');
+    'Subject: ' + (subject || ref.inferredSubject || '(derive concise official subject from the reference letter/document)'),
+    'Addressee: ' + addresseeText,
+    'Reference context: ' + combinedRefContext,
+    'Key points from staff (keep faithful, do not invent facts/dates/amounts): ' + normalizeText_(payload.keyPoints)
+  ];
+  if (ref.hasReference) {
+    promptLines.push(
+      'IMPORTANT: Draft this as an accurate letter/reply grounded in the reference letter and/or uploaded document provided below.',
+      'Address every point, query, deadline, or directive asked in it, cite the original letter/dispatch number and date where legible, and use [To be filled] instead of inventing any missing data, numbers, or amounts.',
+      '',
+      ref.contextText
+    );
+  }
+  const needSubjectFromAi = !subject && !ref.inferredSubject;
+  let out;
+  let bodyText;
+  if (needSubjectFromAi) {
+    promptLines.push(
+      'Return ONLY valid JSON with keys: { "subject": "concise official subject line", "bodyText": "clean ready-to-approve plain text without markdown symbols like ** or ##" }.'
+    );
+    out = callGemini_([{ text: promptLines.join('\n') }].concat(ref.inlineParts), 'application/json');
+    const parsed = parseJsonSafe_(out.text, null);
+    subject = normalizeText_(parsed && parsed.subject) || 'Official reply to attached letter';
+    bodyText = normalizeText_(parsed && parsed.bodyText) || out.text.trim();
+  } else {
+    subject = subject || ref.inferredSubject;
+    promptLines.push('Write clean, crisp, ready-to-approve plain text (no markdown symbols like ** or ##).');
+    out = callGemini_([{ text: promptLines.join('\n') }].concat(ref.inlineParts));
+    bodyText = out.text.trim();
+  }
 
-  const out = callGemini_([{ text: prompt }]);
   const saved = appendRecord_('Drafts', {
     DraftId: newId_('dft'),
     OfficeId: ctx.officeId,
     Format: format,
-    InterventionId: normalizeText_(payload.interventionId),
-    LinkedInwardId: normalizeText_(payload.linkedInwardId),
+    InterventionId: interventionId,
+    LinkedInwardId: normalizeText_(payload.linkedInwardId || payload.linkedDispatchId),
     Subject: subject,
-    AddresseeText: normalizeText_(payload.addresseeText),
+    AddresseeText: addresseeText,
     CopyToText: normalizeText_(payload.copyToText),
-    RefContext: normalizeText_(payload.refContext),
+    RefContext: combinedRefContext,
     KeyPoints: normalizeText_(payload.keyPoints),
-    BodyText: out.text.trim(),
+    BodyText: bodyText,
     SignatoryName: normalizeText_(payload.signatoryName || ctx.person.FullName),
     SignatoryDesignation: normalizeText_(payload.signatoryDesignation || ctx.activeOffice.titleAtOffice),
     Status: 'Pending Approval',
@@ -193,7 +370,7 @@ function generateAiDraft_(ctx, payload) {
     CreatedAt: nowIso_(),
     UpdatedAt: nowIso_()
   });
-  logAudit_(ctx.email, ctx.officeId, 'DRAFT_CREATE_AI', 'Drafts', saved.DraftId, format + ': ' + subject);
+  logAudit_(ctx.email, ctx.officeId, 'DRAFT_CREATE_AI', 'Drafts', saved.DraftId, format + ': ' + subject + (ref.refSummary ? ' [Ref: ' + ref.refSummary + ']' : ''));
   return saved;
 }
 
