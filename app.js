@@ -667,6 +667,10 @@
         </div>
         ${ocr.active ? `<div class="ai-banner" style="margin-bottom:12px"><span><strong>AI OCR pre-filled</strong> these fields from the scan. Please check every detail before saving.</span><button type="button" class="btn btn-ghost btn-xs" id="clearOcrBtn">Clear</button></div>` : ''}
         <form id="inwardForm" class="form-grid">
+          <div class="field form-full">
+            <label for="inwFile">Upload scan / photo (camera supported on phone)</label>
+            <input id="inwFile" type="file" accept="image/*,application/pdf" capture="environment">
+          </div>
           <div class="field">
             <label for="inwDiaryNo">Diary No. (manual) *</label>
             <input id="inwDiaryNo" class="mono" required placeholder="e.g. D-2026-143" value="${esc(ocr.diaryNo || '')}">
@@ -701,10 +705,6 @@
               <select id="inwMode" aria-label="Receipt mode">${INWARD_MODES.map((m) => `<option value="${m}">${m}</option>`).join('')}</select>
               <select id="inwPriority" aria-label="Priority">${PRIORITIES.map((p) => `<option value="${p}"${ocr.priority === p ? ' selected' : ''}>${p}</option>`).join('')}</select>
             </div>
-          </div>
-          <div class="field">
-            <label for="inwFile">Upload scan / photo (camera supported on phone)</label>
-            <input id="inwFile" type="file" accept="image/*,application/pdf" capture="environment">
           </div>
           <div class="field">
             <label for="inwVis">Visibility</label>
