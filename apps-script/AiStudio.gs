@@ -536,14 +536,14 @@ function generateLetterheadPdf_(ctx, data) {
     '.meta{width:100%;border-collapse:collapse;font-family:Arial,Helvetica,sans-serif;font-size:10.5pt;font-weight:bold;color:' + primary + ';margin:2px 0 16px}' +
     '.fmt{text-align:center;font-weight:bold;text-transform:uppercase;text-decoration:underline;letter-spacing:.06em;margin:6px 0 12px}' +
     '.to-lbl{margin:0 0 2px}' +
-    '.to-lines{margin:0 0 16px 76px}' +
-    '.pair{width:100%;border-collapse:collapse;margin:0 0 10px}' +
+    '.to-lines{margin:0 0 16px 24mm}' +
+    '.pair{width:100%;border-collapse:collapse;table-layout:fixed;margin:0 0 10px}' +
     '.pair td{vertical-align:top;padding:0;font-size:11.5pt}' +
-    '.pair .lbl{width:86px;padding-right:8px;white-space:nowrap}' +
+    '.pair .lbl{width:24mm;box-sizing:border-box;padding:0 3mm 0 0;white-space:nowrap}' +
     '.subj td{font-weight:bold}' +
     '.salut{font-weight:bold;margin:14px 0 8px}' +
     '.body{margin:8px 0 20px}' +
-    '.para{margin:0 0 10px;text-align:justify;text-indent:36px}' +
+    '.para{margin:0 0 10px;text-align:justify;text-indent:24mm}' +
     '.para-plain{margin:0 0 7px;text-align:justify}' +
     '.sig-wrap{margin:24px 0 16px 54%;text-align:left;font-size:11.5pt;line-height:1.4}' +
     '.sig-close{margin:0 0 42px}' +
