@@ -88,7 +88,15 @@ function doPost(e) {
       'docs.upload': function () { return uploadDocument_(ctx, payload); },
       'docs.update': function () { return updateDocument_(ctx, payload); },
       'docs.addEnclosure': function () { return addEnclosure_(ctx, payload); },
-      'docs.delete': function () { return deleteDocument_(ctx, payload); }
+      'docs.delete': function () { return deleteDocument_(ctx, payload); },
+      'letters.list': function () { return listLetterActions_(ctx); },
+      'letters.assign': function () { return assignLetterForAction_(ctx, payload); },
+      'letters.problem': function () { return reportReceiptProblem_(ctx, payload); },
+      'letters.reassign': function () { return reassignLetter_(ctx, payload); },
+      'letters.atr': function () { return reportLetterAtr_(ctx, payload); },
+      'letters.review': function () { return reviewLetterAction_(ctx, payload); },
+      'letters.newLetter': function () { return createNewLetterForReview_(ctx, payload); },
+      'letters.checkRanges': function () { return resolveDocNumbersForUser_(ctx, payload.raw || ''); }
     };
 
     if (!Object.prototype.hasOwnProperty.call(routes, action)) {

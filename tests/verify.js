@@ -9,7 +9,7 @@ const { execFileSync } = require('child_process');
 const ROOT = path.join(__dirname, '..');
 
 // 1. Syntax check every JS and GS file
-const jsFiles = ['site-config.js', 'strings.js', 'documents.js', 'demo-data.js', 'app.js', 'sw.js'];
+const jsFiles = ['site-config.js', 'strings.js', 'documents.js', 'letters.js', 'demo-data.js', 'app.js', 'sw.js'];
 const gsFiles = fs.readdirSync(path.join(ROOT, 'apps-script'))
   .filter((f) => f.endsWith('.gs'))
   .map((f) => path.join('apps-script', f));
@@ -54,7 +54,7 @@ vm.runInContext(fs.readFileSync(path.join(ROOT, 'apps-script', 'Config.gs'), 'ut
 vm.runInContext(fs.readFileSync(path.join(ROOT, 'apps-script', 'Core.gs'), 'utf8'), sandbox);
 
 const schemaKeys = Object.keys(vm.runInContext('SCHEMA', sandbox));
-assert.strictEqual(schemaKeys.length, 16, `Expected 16 normalized tabs, got ${schemaKeys.length}`);
+assert.strictEqual(schemaKeys.length, 20, `Expected 20 normalized tabs, got ${schemaKeys.length}`);
 const formats = vm.runInContext('ENUMS.MANUAL_FORMATS', sandbox);
 assert.deepStrictEqual(
   Array.from(formats),
@@ -65,7 +65,7 @@ const seedOffices = Array.from(vm.runInContext('getSeedOffices_()', sandbox));
 assert.strictEqual(seedOffices.length, 32, 'Expected DPO + DIET + 15 BPO + 15 BEEO = 32 pilot offices');
 const uniqueOfficeIds = new Set(seedOffices.map((o) => o.OfficeId));
 assert.strictEqual(uniqueOfficeIds.size, 32, 'Duplicate OfficeId detected');
-console.log('PASS: 16 normalized sheet tabs, 6 HP manual formats, and 32 unique pilot offices verified.');
+console.log('PASS: 20 normalized sheet tabs, 6 HP manual formats, and 32 unique pilot offices verified.');
 
 // 4. Validate Core security & helper utilities
 assert.strictEqual(sandbox.escapeHtml_('<script>"x"</script>'), '&lt;script&gt;&quot;x&quot;&lt;/script&gt;');
@@ -202,10 +202,10 @@ assert.doesNotThrow(() => authSandbox.assertNotLastAdmin_('admin1@test.in', 'off
 
 const htmlSrc = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
 const swSrc = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-assert.ok(htmlSrc.includes('strings.js?v=18') && htmlSrc.includes('documents.js?v=18'), 'Expected v=18 scripts in index.html');
+assert.ok(htmlSrc.includes('strings.js?v=19') && htmlSrc.includes('documents.js?v=19') && htmlSrc.includes('letters.js?v=19'), 'Expected v=19 scripts in index.html');
 assert.ok(htmlSrc.includes('#0E5A4F'), 'Expected evergreen #0E5A4F theme-color');
-assert.ok(swSrc.includes('dakmitra-shell-v18') && swSrc.includes('SKIP_WAITING'), 'Expected SW v18 with SKIP_WAITING');
-console.log('PASS: Phase 1 strings, canonical role mapping, clerk/owner detection, safeguards, and SW v18 verified.');
+assert.ok(swSrc.includes('dakmitra-shell-v19') && swSrc.includes('SKIP_WAITING'), 'Expected SW v19 with SKIP_WAITING');
+console.log('PASS: Phase 1 strings, canonical role mapping, clerk/owner detection, safeguards, and SW v19 verified.');
 
 // 11. Phase 2 checks: permanent numbering, magic bytes, IST window, RBAC, public filter/number search
 const docsDb = {
@@ -266,3 +266,69 @@ assert.strictEqual(dm.filterAndSortPublicDocs(samplePub, { q: '#4' })[0].id, '1'
 assert.strictEqual(dm.filterAndSortPublicDocs(samplePub, { q: 'order scholarship' })[0].id, '1');
 assert.strictEqual(dm.filterAndSortPublicDocs(samplePub, { year: '2025' }).length, 1);
 console.log('PASS: Phase 2 permanent numbering, magic bytes, IST window, RBAC, and public search/filters verified.');
+
+// 12. Phase 3 checks: range parser, WhatsApp normalizer, 3 PM issue-by rule, quota-safe email, state machine guards
+const letDb = {
+  People: [
+    { PersonId: 'p1', FullName: 'Officer A', Email: 'off@test.in', Phone: '+91 98160-12345', Active: 'TRUE' },
+    { PersonId: 'p2', FullName: 'Coord B', Email: 'coord@test.in', Phone: '09418012345', Active: 'TRUE' }
+  ],
+  Documents: [{ DocId: 'd4', DocNo: '4', Subject: 'Main Letter', Visibility: 'Public', PubState: 'Published', IsDeleted: 'FALSE' }],
+  LetterActions: [
+    { ActionId: 'a1', DocId: 'd4', DocNo: '4', OfficeId: 'off-dpo-chamba', Subject: 'Overdue Task', CoordinatorEmail: 'coord@test.in', CoordinatorName: 'Coord B', AssignedByEmail: 'off@test.in', Priority: 'Urgent', DueDate: '2020-01-01', State: 'Assigned' }
+  ],
+  LetterHistory: [],
+  DespatchRegister: [],
+  DiaryRegister: [],
+  Interventions: []
+};
+let letIdSeq = 0;
+const letSandbox = {
+  console, Date, Math, String, Number, Object, Array, RegExp, JSON,
+  Utilities: {
+    getUuid: () => 'uuid0000' + (++letIdSeq),
+    formatDate: (d, _tz, fmt) => {
+      if (fmt === 'H') return '16'; // 4 PM IST (after 3 PM cutoff!)
+      return d.toISOString().slice(0, 10);
+    }
+  },
+  MailApp: { getRemainingDailyQuota: () => 0, sendEmail: () => { throw new Error('quota'); } },
+  LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },
+  readRecords_: (t) => letDb[t] || [],
+  appendRecord_: (t, r) => { (letDb[t] = letDb[t] || []).push(r); return r; },
+  updateRecordByKey_: (t, k, v, p) => {
+    const row = (letDb[t] || []).find((x) => x[k] === v);
+    if (row) Object.assign(row, p);
+    return row;
+  },
+  logAudit_: () => {}
+};
+vm.createContext(letSandbox);
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'apps-script', 'Config.gs'), 'utf8'), letSandbox);
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'apps-script', 'Core.gs'), 'utf8'), letSandbox);
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'apps-script', 'Auth.gs'), 'utf8'), letSandbox);
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'apps-script', 'Documents.gs'), 'utf8'), letSandbox);
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'apps-script', 'Letters.gs'), 'utf8'), letSandbox);
+
+assert.deepStrictEqual(Array.from(letSandbox.parseDocNumberRanges_('#4, #7, #8-#11, 12-A', 50)), ['4', '7', '8', '9', '10', '11', '12-A']);
+assert.strictEqual(letSandbox.normalizeWaPhone_('+91 98160-12345'), '919816012345');
+assert.strictEqual(letSandbox.normalizeWaPhone_('09418012345'), '919418012345');
+assert.strictEqual(letSandbox.buildWhatsAppLink_('9816012345', 'Hi').startsWith('https://wa.me/919816012345?text='), true);
+// 4 PM IST cutoff: Immediate rolls to next day (2026-12-25)
+assert.strictEqual(letSandbox.computeIssueByDate_('Immediate', '2026-12-24T10:30:00Z'), '2026-12-25');
+// Overdue ATR without delay reason MUST throw
+const coordCtx = { email: 'coord@test.in', role: 'Uploader', appRole: 'Uploader', officeId: 'off-dpo-chamba', person: letDb.People[1] };
+assert.throws(() => letSandbox.reportLetterAtr_(coordCtx, { actionId: 'a1', atrSummary: 'Done work' }), /reason for the delay/i);
+// Quota-exhausted email still saves ATR cleanly!
+const atrRes = letSandbox.reportLetterAtr_(coordCtx, { actionId: 'a1', atrSummary: 'Replied', delayReason: 'Late receipt', attachedDocNos: '#4' });
+assert.strictEqual(atrRes.action.State, 'Action taken');
+// Duplicate assignment blocked while unfinished
+const offCtx = { email: 'off@test.in', role: 'Publisher', appRole: 'Publisher', officeId: 'off-dpo-chamba', person: letDb.People[0] };
+assert.throws(() => letSandbox.assignLetterForAction_(offCtx, { docId: 'd4', subject: 'Dup', coordinatorEmail: 'coord@test.in', priority: 'Ordinary' }), /already assigned/i);
+// Return requires comment
+assert.throws(() => letSandbox.reviewLetterAction_(offCtx, { actionId: 'a1', decision: 'Return', comment: '' }), /comment is required/i);
+// Close puts DespatchRegister row in Ready to issue
+const closeRes = letSandbox.reviewLetterAction_(offCtx, { actionId: 'a1', decision: 'Close', comment: 'Good' });
+assert.strictEqual(closeRes.action.State, 'Closed');
+assert.strictEqual(letDb.DespatchRegister[0].Status, 'Ready to issue');
+console.log('PASS: Phase 3 range parser, WhatsApp links, 3 PM issue-by rule, quota-safe save, overdue delay check, duplicate block, and state machine verified.');

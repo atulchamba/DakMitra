@@ -106,7 +106,23 @@ const ENUMS = {
   VERBAL_STATUSES: ['Open', 'Done', 'Converted'],
   DRAFT_STATUSES: ['Draft', 'Pending Approval', 'Approved', 'Dispatched'],
   VISIBILITY: ['Internal', 'Public', 'Private'],
-  PUB_STATES: ['Draft', 'Published']
+  PUB_STATES: ['Draft', 'Published'],
+  ACTION_PRIORITY_DAYS: {
+    'Most Immediate': 0,
+    'Immediate': 1,
+    'Urgent': 2,
+    'Time-bound': 0,
+    'Ordinary': 5
+  },
+  LETTER_STATES: ['Assigned', 'Not my subject', 'Action taken', 'Returned', 'Closed'],
+  RECEIPT_PROBLEMS: ['Not my subject', 'Enclosure missing', 'Not signed', 'Not legible'],
+  ATR_LETTER_KINDS: [
+    'Reply to the sender',
+    'Letter to block / school officials',
+    'Request for information / data',
+    'Letter to an office',
+    'Other'
+  ]
 };
 
 /**
@@ -249,6 +265,54 @@ const SCHEMA = {
     name: 'Likes',
     textCols: ['LikeId', 'DocId', 'PersonKey'],
     headers: ['LikeId', 'DocId', 'PersonKey', 'CreatedAt']
+  },
+  LetterActions: {
+    name: 'LetterActions',
+    textCols: ['ActionId', 'DocId', 'DocNo', 'DiaryNo', 'OfficeId', 'CoordinatorId', 'AssignedById'],
+    headers: [
+      'ActionId', 'DocId', 'DocNo', 'OfficeId', 'Kind', 'Subject',
+      'CoordinatorId', 'CoordinatorEmail', 'CoordinatorName',
+      'AssignedById', 'AssignedByEmail', 'AssignedByName',
+      'DiaryNo', 'ReceivedOn', 'ReceivedBy', 'IsDO',
+      'Priority', 'DueDate', 'AssignNote', 'State',
+      'ReceiptWarning', 'ReceiptWarningNote',
+      'AtrSummary', 'VerbalOrders', 'DelayReason',
+      'AttachedDocNos', 'ReplyDocIds', 'NoLetterToAttach',
+      'EmailPending', 'LastReminderAt', 'ClosedAt',
+      'CreatedAt', 'UpdatedAt'
+    ]
+  },
+  LetterHistory: {
+    name: 'LetterHistory',
+    textCols: ['HistoryId', 'ActionId', 'DocId', 'StepNo'],
+    headers: [
+      'HistoryId', 'ActionId', 'DocId', 'StepNo', 'EventType',
+      'ActorEmail', 'ActorName', 'Note', 'VerbalOrders',
+      'DelayReason', 'LetterDocNos', 'AttachedDocNos',
+      'Visibility', 'CreatedAt'
+    ]
+  },
+  DiaryRegister: {
+    name: 'DiaryRegister',
+    textCols: ['DiaryId', 'OfficeId', 'Year', 'DiaryNo', 'DocId', 'DocNo', 'LetterNo'],
+    headers: [
+      'DiaryId', 'OfficeId', 'Year', 'DiaryNo', 'Kind',
+      'ReceivedOn', 'Mode', 'DocId', 'DocNo',
+      'LetterNo', 'LetterDate', 'FromSender', 'Subject',
+      'MarkedTo', 'CreatedBy', 'CreatedAt', 'UpdatedAt'
+    ]
+  },
+  DespatchRegister: {
+    name: 'DespatchRegister',
+    textCols: ['DespatchId', 'OfficeId', 'Year', 'DespatchNo', 'DocId', 'DocNo', 'LetterNo'],
+    headers: [
+      'DespatchId', 'OfficeId', 'Year', 'DespatchNo', 'OfficePrefix',
+      'DocId', 'DocNo', 'ActionId', 'LetterNo', 'Subject',
+      'AddressedTo', 'Priority', 'ApprovedBy', 'ApprovedAt',
+      'IssueByDate', 'IssuedOn', 'Mode', 'IssuedBy',
+      'SoftCopyFileId', 'SoftCopyUrl', 'SignedFileId', 'SignedUrl',
+      'Status', 'CreatedAt', 'UpdatedAt'
+    ]
   }
 };
 

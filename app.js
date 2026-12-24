@@ -9,6 +9,7 @@
   const CFG = window.DAKMITRA_CONFIG || {};
   const STR = window.DAKMITRA_STRINGS || {};
   const DM_DOCS = window.DAKMITRA_DOCS || null;
+  const DM_LET = window.DAKMITRA_LETTERS || null;
   const IS_DEMO = !CFG.API_URL;
   const SESSION_KEY = 'dakmitra-live-session-v1';
   const SAVED_KEY = 'dakmitra-saved-v1';
@@ -39,6 +40,10 @@
     docsLoaded: false,
     docsTab: 'manage',
     docsFilter: { q: '', needsReview: false },
+    lettersData: null,
+    lettersLoaded: false,
+    lettersTab: 'toDo',
+    waPrompt: [],
     wizard: {
       step: 1,
       file: null,
@@ -567,10 +572,14 @@
     const loggedIn = !!state.user;
     const c = countsForOffice();
     const N = STR.NAV || {};
-    const lettersCount = (c.overdueOut || 0) + (c.reviewInward || 0);
+    const lettersCount = (state.lettersData && typeof state.lettersData.badgeCount === 'number')
+      ? state.lettersData.badgeCount
+      : ((c.overdueOut || 0) + (c.reviewInward || 0));
     const items = loggedIn ? [
       { section: 'Office Desk' },
       { id: 'desk', label: N.HOME || 'Home', ico: 'home', badge: c.overdueOut || '', alert: !!c.overdueOut },
+      { id: 'docs', label: N.DOCUMENTS || 'Documents', ico: 'doc', badge: '' },
+      { id: 'letters', label: N.LETTERS || 'Letters', ico: 'mail', badge: lettersCount || '', alert: !!(state.lettersData && (state.lettersData.overdue || []).length) },
       { id: 'inward', label: N.INWARD || 'Diary Register', ico: 'inbox', badge: c.reviewInward || '' },
       { id: 'outward', label: N.OUTWARD || 'Despatch Register', ico: 'send', badge: c.overdueOut || '', alert: !!c.overdueOut },
       { id: 'verbal', label: N.VERBAL || 'Verbal Directions', ico: 'clock', badge: c.openVerbal || '' },
@@ -606,8 +615,8 @@
         `<button type="button" class="bnav-btn${state.view === 'desk' ? ' active' : ''}" data-nav="desk">${icon('home')}<span class="bnav-lbl">${esc(N.HOME || 'Home')}</span></button>`,
         `<button type="button" class="bnav-btn${state.view === 'docs' ? ' active' : ''}" data-nav="docs">${icon('doc')}<span class="bnav-lbl">${esc(N.DOCUMENTS || 'Documents')}</span></button>`,
         `<div class="bnav-fab-wrap"><button type="button" class="bnav-fab" data-open-sheet="1" aria-label="${esc(N.ADD || 'Add')}">${icon('plus', 'lg')}</button></div>`,
-        `<button type="button" class="bnav-btn${state.view === 'outward' ? ' active' : ''}" data-nav="outward">${icon('mail')}${lettersCount ? `<span class="bnav-badge">${lettersCount > 99 ? '99+' : lettersCount}</span>` : ''}<span class="bnav-lbl">${esc(N.LETTERS || 'Letters')}</span></button>`,
-        `<button type="button" class="bnav-btn${['more', 'inward', 'verbal', 'draft', 'search', 'admin', 'public', 'saved'].includes(state.view) ? ' active' : ''}" data-nav="more">${icon('more')}<span class="bnav-lbl">${esc(N.MORE || 'More')}</span></button>`
+        `<button type="button" class="bnav-btn${state.view === 'letters' ? ' active' : ''}" data-nav="letters">${icon('mail')}${lettersCount ? `<span class="bnav-badge">${lettersCount > 99 ? '99+' : lettersCount}</span>` : ''}<span class="bnav-lbl">${esc(N.LETTERS || 'Letters')}</span></button>`,
+        `<button type="button" class="bnav-btn${['more', 'inward', 'outward', 'verbal', 'draft', 'search', 'admin', 'public', 'saved'].includes(state.view) ? ' active' : ''}" data-nav="more">${icon('more')}<span class="bnav-lbl">${esc(N.MORE || 'More')}</span></button>`
       ].join('');
     } else {
       bnav.classList.add('cols-4');
@@ -3515,6 +3524,440 @@
     } catch (err) { toast(err.message); }
   }
 
+  /* -------------------- View: My Letters Workflow (Phase 3) -------------------- */
+  function emptyDemoLetters() {
+    return { toDo: [], toReview: [], assignedByMe: [], done: [], toIssue: [], all: [], overdue: [], pendingByCoordinator: [], badgeCount: 0 };
+  }
+
+  async function loadLettersData(force) {
+    if (IS_DEMO) {
+      if (!state.lettersData) state.lettersData = emptyDemoLetters();
+      state.lettersLoaded = true;
+      return;
+    }
+    if (state.lettersLoaded && !force) return;
+    try {
+      const res = await apiCall('letters.list', {});
+      state.lettersData = res || emptyDemoLetters();
+      state.lettersLoaded = true;
+      renderNav();
+      if (state.view === 'letters') renderLetters();
+    } catch (err) { toast(err.message); }
+  }
+
+  function renderLetters() {
+    if (!state.lettersLoaded && !IS_DEMO) {
+      $('mainContent').innerHTML = `<div class="view-head"><div><h1>My Letters</h1><p>Loading letters &amp; action queue…</p></div></div>`;
+      loadLettersData(true);
+      return;
+    }
+    const appRole = userAppRole();
+    const isPubOrAdmin = appRole === 'Publisher' || appRole === 'Administrator';
+    const data = state.lettersData || emptyDemoLetters();
+    const tabs = [
+      { id: 'toDo', label: 'To do', count: (data.toDo || []).length },
+      { id: 'toReview', label: 'To review', count: (data.toReview || []).length },
+      { id: 'assignedByMe', label: 'Assigned by me', count: (data.assignedByMe || []).length },
+      { id: 'toIssue', label: 'To issue', count: (data.toIssue || []).length },
+      { id: 'done', label: 'Done', count: (data.done || []).length }
+    ];
+    if (isPubOrAdmin) {
+      tabs.push({ id: 'overdue', label: 'Overdue', count: (data.overdue || []).length });
+      tabs.push({ id: 'all', label: 'All letters', count: (data.all || []).length });
+      tabs.push({ id: 'pendingByCoordinator', label: 'By coordinator', count: (data.pendingByCoordinator || []).length });
+    }
+    if (!tabs.some((t) => t.id === state.lettersTab)) state.lettersTab = 'toDo';
+
+    const curRows = data[state.lettersTab] || [];
+    let bodyHtml = '';
+
+    if (state.lettersTab === 'toIssue') {
+      bodyHtml = curRows.length
+        ? `<div class="doc-row-list">${curRows.map((d) => {
+            const late = d.IssueByDate && d.IssueByDate < todayIso();
+            return `<div class="doc-row">
+              <div class="doc-row-head">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                  ${d.DocNo ? `<span class="serial-stamp">#${esc(d.DocNo)}</span>` : ''}
+                  <span class="badge ${d.Status === 'Ready to issue' ? 'b-sage' : 'b-amber'}">${esc(d.Status)}</span>
+                  ${late ? '<span class="badge b-danger">Late</span>' : ''}
+                </div>
+                <span class="tiny muted">${d.IssueByDate ? `Issue by ${esc(fmtDate(d.IssueByDate))}` : ''}</span>
+              </div>
+              <div class="doc-row-title">${esc(d.Subject)}</div>
+              <div class="doc-row-meta">
+                <span>${esc(d.Priority)}</span>
+                ${d.ApprovedBy ? `<span>Approved by ${esc(d.ApprovedBy)}</span>` : ''}
+                ${d.DespatchNo ? `<span class="mono">Despatch ${esc(d.DespatchNo)}</span>` : '<span>Awaiting Despatch No.</span>'}
+              </div>
+            </div>`;
+          }).join('')}</div>`
+        : `<div class="empty-state">No letters waiting to be issued right now.</div>`;
+    } else if (state.lettersTab === 'pendingByCoordinator') {
+      bodyHtml = curRows.length
+        ? `<div class="doc-row-list">${curRows.map((c) => `
+            <div class="doc-row">
+              <div class="doc-row-head">
+                <strong>${esc(c.name)}</strong>
+                <span class="tiny muted">${esc(c.email)}</span>
+              </div>
+              <div class="doc-row-meta">
+                <span>To act: <strong>${c.toAct}</strong></span>
+                <span style="${c.overdue ? 'color:var(--danger);font-weight:700' : ''}">Overdue: ${c.overdue}</span>
+                <span>Waiting review: <strong>${c.waitingReview}</strong></span>
+              </div>
+            </div>
+          `).join('')}</div>`
+        : `<div class="empty-state">All caught up — no pending letters by coordinator.</div>`;
+    } else {
+      bodyHtml = curRows.length
+        ? `<div class="doc-row-list">${curRows.map((a) => {
+            const stCls = DM_LET ? DM_LET.stateBadgeClass(a.State) : 'b-neutral';
+            const canAct = a.State === 'Assigned' || a.State === 'Returned';
+            const canReassign = a.State === 'Not my subject' && (isPubOrAdmin || String(a.AssignedByEmail).toLowerCase() === String(state.user.email).toLowerCase());
+            const canReview = a.State === 'Action taken' && (isPubOrAdmin || String(a.AssignedByEmail).toLowerCase() === String(state.user.email).toLowerCase());
+            return `<div class="doc-row">
+              <div class="doc-row-head">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                  ${a.DocNo ? `<span class="serial-stamp">#${esc(a.DocNo)}</span>` : ''}
+                  ${a.DiaryNo ? `<span class="badge b-neutral mono">Diary ${esc(a.DiaryNo)}</span>` : ''}
+                  <span class="badge ${stCls}">${esc(a.State)}</span>
+                  <span class="badge b-neutral">${esc(a.Priority)}</span>
+                  ${a.overdue ? '<span class="badge b-danger">Overdue</span>' : ''}
+                  ${String(a.IsDO) === 'TRUE' ? '<span class="badge badge-new">D.O.</span>' : ''}
+                </div>
+                <span class="tiny muted">${a.DueDate ? `Due ${esc(fmtDate(a.DueDate))}` : ''}</span>
+              </div>
+              <div class="doc-row-title" data-let-hist="${esc(a.ActionId)}">${esc(a.Subject)}</div>
+              <div class="doc-row-meta">
+                <span>To: ${esc(a.CoordinatorName)}</span>
+                <span>From: ${esc(a.AssignedByName)}</span>
+                ${a.AttachedDocNos ? `<span>Attached: ${esc(a.AttachedDocNos)}</span>` : ''}
+              </div>
+              ${a.ReceiptWarning ? `<div class="field-warn" style="margin:2px 0">Warning: ${esc(a.ReceiptWarning)}${a.ReceiptWarningNote ? ` — ${esc(a.ReceiptWarningNote)}` : ''}</div>` : ''}
+              <div class="doc-row-actions">
+                ${canAct ? `<button type="button" class="btn btn-xs" data-let-atr="${esc(a.ActionId)}">Report ATR</button>` : ''}
+                ${canAct ? `<button type="button" class="btn btn-secondary btn-xs" data-let-prob="${esc(a.ActionId)}">Problem on receipt</button>` : ''}
+                ${canReassign ? `<button type="button" class="btn btn-xs" data-let-reassign="${esc(a.ActionId)}">Reassign</button>` : ''}
+                ${canReview ? `<button type="button" class="btn btn-sage btn-xs" data-let-review="${esc(a.ActionId)}">Review (Close / Return)</button>` : ''}
+                <button type="button" class="btn btn-ghost btn-xs" data-let-hist="${esc(a.ActionId)}">History (${(a.history || []).length})</button>
+              </div>
+            </div>`;
+          }).join('')}</div>`
+        : `<div class="empty-state">Nothing in <strong>${esc((tabs.find((t) => t.id === state.lettersTab) || {}).label || '')}</strong> right now.</div>`;
+    }
+
+    $('mainContent').innerHTML = `
+      <div class="view-head">
+        <div>
+          <h1>My Letters</h1>
+          <p>Action tracking from assignment to ATR, review, close, and despatch.</p>
+        </div>
+        <div class="head-actions">
+          ${isPubOrAdmin ? `<button type="button" class="btn btn-sm" id="letAssignBtn">+ Send for action</button>` : ''}
+          <button type="button" class="btn btn-secondary btn-sm" id="letNewBtn">+ New letter</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="letRefreshBtn">Refresh</button>
+        </div>
+      </div>
+
+      ${DM_LET ? DM_LET.renderWaPromptHtml(state.waPrompt, esc) : ''}
+
+      <div class="chips" style="margin-bottom:14px">${tabs.map((t) => `
+        <button type="button" class="chip${state.lettersTab === t.id ? ' active' : ''}" data-let-tab="${t.id}">${esc(t.label)}${t.count ? ` (${t.count})` : ''}</button>
+      `).join('')}</div>
+
+      ${bodyHtml}
+    `;
+
+    if ($('letAssignBtn')) $('letAssignBtn').addEventListener('click', () => openAssignLetterDrawer());
+    $('letNewBtn').addEventListener('click', () => openNewLetterDrawer());
+    $('letRefreshBtn').addEventListener('click', () => loadLettersData(true));
+    $('mainContent').querySelectorAll('[data-let-tab]').forEach((b) => b.addEventListener('click', () => { state.lettersTab = b.dataset.letTab; renderLetters(); }));
+    $('mainContent').querySelectorAll('[data-let-atr]').forEach((b) => b.addEventListener('click', () => openReportAtrDrawer(b.dataset.letAtr)));
+    $('mainContent').querySelectorAll('[data-let-prob]').forEach((b) => b.addEventListener('click', () => openReceiptProblemDrawer(b.dataset.letProb)));
+    $('mainContent').querySelectorAll('[data-let-reassign]').forEach((b) => b.addEventListener('click', () => openReassignDrawer(b.dataset.letReassign)));
+    $('mainContent').querySelectorAll('[data-let-review]').forEach((b) => b.addEventListener('click', () => openReviewLetterDrawer(b.dataset.letReview)));
+    $('mainContent').querySelectorAll('[data-let-hist]').forEach((b) => b.addEventListener('click', () => openLetterHistoryDrawer(b.dataset.letHist)));
+  }
+
+  function findLetterAction(actionId) {
+    const d = state.lettersData || {};
+    const pool = [].concat(d.all || [], d.toDo || [], d.toReview || [], d.assignedByMe || [], d.done || []);
+    return pool.find((x) => x.ActionId === actionId) || null;
+  }
+
+  function openAssignLetterDrawer() {
+    const staff = state.data.officeStaff || [];
+    const docs = (state.docsList || []).filter((d) => !d.IsDeleted && (d.RecordKind || 'Document') === 'Document');
+    const defDue = DM_LET ? DM_LET.suggestedDueDate('Ordinary') : addDays(5);
+    $('drawerTitle').textContent = 'Send letter for action';
+    $('drawerBody').innerHTML = `
+      <form id="assignLetForm" class="form-grid">
+        <div class="field form-full"><label for="alDoc">Document (optional)</label>
+          <select id="alDoc">
+            <option value="">— No linked document —</option>
+            ${docs.map((d) => `<option value="${esc(d.DocId)}" data-subj="${esc(d.Subject)}">#${esc(d.DocNo)} · ${esc(d.Subject.slice(0, 70))}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field form-full"><label for="alSubj">Subject *</label><input id="alSubj" required placeholder="Letter subject"></div>
+        <div class="field form-full"><label for="alCoord">Coordinator *</label>
+          <select id="alCoord" required>
+            <option value="">Choose staff…</option>
+            ${staff.map((s) => `<option value="${esc(s.email)}">${esc(s.fullName)} (${esc(s.email)})</option>`).join('')}
+          </select>
+        </div>
+        <div class="field"><label for="alDiary">Diary No. (optional)</label><input id="alDiary" class="mono" placeholder="Manual paper register no."></div>
+        <div class="field"><label for="alRecOn">Received on</label><input id="alRecOn" type="date" value="${todayIso()}"></div>
+        <div class="field"><label for="alRecBy">Received by</label><select id="alRecBy">${(DM_LET ? DM_LET.RECEIVED_BY : ['Email', 'Post', 'By hand', 'Fax', 'Other']).map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join('')}</select></div>
+        <div class="field"><label for="alPri">Priority</label><select id="alPri">${PRIORITIES.map((p) => `<option value="${esc(p)}"${p === 'Ordinary' ? ' selected' : ''}>${esc(p)}</option>`).join('')}</select></div>
+        <div class="field"><label for="alDue">Due date *</label><input id="alDue" type="date" required value="${defDue}"></div>
+        <div class="field" style="justify-content:center"><label class="group-chk"><input id="alDO" type="checkbox"> D.O. letter</label></div>
+        <div class="field form-full"><label for="alNote">Note / orders</label><textarea id="alNote" placeholder="Short instruction for the coordinator"></textarea></div>
+        <div class="form-full" style="display:flex;justify-content:flex-end;gap:8px">
+          <button type="button" class="btn btn-secondary btn-sm" id="alCancelBtn">Cancel</button>
+          <button type="submit" class="btn btn-sm" id="alSaveBtn">Send for action</button>
+        </div>
+      </form>
+    `;
+    $('drawerBackdrop').hidden = false;
+    $('alDoc').addEventListener('change', (e) => {
+      const opt = e.target.selectedOptions[0];
+      if (opt && opt.dataset.subj && !$('alSubj').value) $('alSubj').value = opt.dataset.subj;
+    });
+    $('alPri').addEventListener('change', (e) => {
+      if (DM_LET && e.target.value !== 'Time-bound') $('alDue').value = DM_LET.suggestedDueDate(e.target.value);
+    });
+    $('alCancelBtn').addEventListener('click', () => { $('drawerBackdrop').hidden = true; });
+    $('assignLetForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      withBusy($('alSaveBtn'), async () => {
+        try {
+          if (IS_DEMO) {
+            toast('Assigned letter (Demo mode).');
+            $('drawerBackdrop').hidden = true;
+            return;
+          }
+          const res = await apiCall('letters.assign', {
+            docId: $('alDoc').value,
+            subject: $('alSubj').value.trim(),
+            coordinatorEmail: $('alCoord').value,
+            diaryNo: $('alDiary').value.trim(),
+            receivedOn: $('alRecOn').value,
+            receivedBy: $('alRecBy').value,
+            priority: $('alPri').value,
+            dueDate: $('alDue').value,
+            isDO: $('alDO').checked,
+            note: $('alNote').value.trim()
+          });
+          state.waPrompt = res.whatsapp || [];
+          $('drawerBackdrop').hidden = true;
+          toast(res.message || 'Letter assigned.');
+          await loadLettersData(true);
+        } catch (err) { toast(err.message); }
+      });
+    });
+  }
+
+  function openReceiptProblemDrawer(actionId) {
+    const a = findLetterAction(actionId);
+    if (!a) return;
+    $('drawerTitle').textContent = 'Problem on receipt';
+    $('drawerBody').innerHTML = `
+      <form id="probForm" class="form-grid">
+        <div class="field form-full"><label for="pbType">Problem *</label><select id="pbType">${(DM_LET ? DM_LET.PROBLEMS : ['Not my subject', 'Enclosure missing', 'Not signed', 'Not legible']).map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join('')}</select></div>
+        <div class="field form-full"><label for="pbNote">Note (required for "Not my subject")</label><textarea id="pbNote"></textarea></div>
+        <div class="form-full" style="display:flex;justify-content:flex-end;gap:8px">
+          <button type="button" class="btn btn-secondary btn-sm" id="pbCancelBtn">Cancel</button>
+          <button type="submit" class="btn btn-sm" id="pbSaveBtn">Submit problem</button>
+        </div>
+      </form>
+    `;
+    $('drawerBackdrop').hidden = false;
+    $('pbCancelBtn').addEventListener('click', () => { $('drawerBackdrop').hidden = true; });
+    $('probForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      withBusy($('pbSaveBtn'), async () => {
+        try {
+          const res = await apiCall('letters.problem', { actionId, problem: $('pbType').value, note: $('pbNote').value.trim() });
+          state.waPrompt = res.whatsapp || [];
+          $('drawerBackdrop').hidden = true;
+          toast(res.message || 'Problem recorded.');
+          await loadLettersData(true);
+        } catch (err) { toast(err.message); }
+      });
+    });
+  }
+
+  function openReassignDrawer(actionId) {
+    const staff = state.data.officeStaff || [];
+    $('drawerTitle').textContent = 'Mark to coordinator again';
+    $('drawerBody').innerHTML = `
+      <form id="reasForm" class="form-grid">
+        <div class="field form-full"><label for="raCoord">New coordinator *</label><select id="raCoord" required>${staff.map((s) => `<option value="${esc(s.email)}">${esc(s.fullName)}</option>`).join('')}</select></div>
+        <div class="field"><label for="raDue">Due date</label><input id="raDue" type="date" value="${addDays(5)}"></div>
+        <div class="field form-full"><label for="raNote">Note / orders</label><textarea id="raNote"></textarea></div>
+        <div class="form-full" style="display:flex;justify-content:flex-end;gap:8px">
+          <button type="button" class="btn btn-secondary btn-sm" id="raCancelBtn">Cancel</button>
+          <button type="submit" class="btn btn-sm" id="raSaveBtn">Reassign</button>
+        </div>
+      </form>
+    `;
+    $('drawerBackdrop').hidden = false;
+    $('raCancelBtn').addEventListener('click', () => { $('drawerBackdrop').hidden = true; });
+    $('reasForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      withBusy($('raSaveBtn'), async () => {
+        try {
+          const res = await apiCall('letters.reassign', { actionId, coordinatorEmail: $('raCoord').value, dueDate: $('raDue').value, note: $('raNote').value.trim() });
+          state.waPrompt = res.whatsapp || [];
+          $('drawerBackdrop').hidden = true;
+          toast(res.message || 'Reassigned.');
+          await loadLettersData(true);
+        } catch (err) { toast(err.message); }
+      });
+    });
+  }
+
+  function openReportAtrDrawer(actionId) {
+    const a = findLetterAction(actionId);
+    if (!a) return;
+    $('drawerTitle').textContent = `Report ATR ${a.DocNo ? '· #' + a.DocNo : ''}`;
+    $('drawerBody').innerHTML = `
+      <p class="small muted" style="margin:0 0 12px">${esc(a.Subject)}${a.overdue ? ' · <strong style="color:var(--danger)">OVERDUE — delay reason is required</strong>' : ''}</p>
+      <form id="atrForm" class="form-grid">
+        <div class="field form-full"><label for="atSummary">What was done (ATR) *</label><textarea id="atSummary" maxlength="2000" required placeholder="Describe the action taken…"></textarea></div>
+        <div class="field form-full"><label for="atVerbal">Verbal orders followed (one line)</label><input id="atVerbal" maxlength="300" placeholder="Optional"></div>
+        <div class="field form-full"><label for="atDelay">Reason for delay${a.overdue ? ' * (required — overdue)' : ' (if overdue)'}</label><input id="atDelay" maxlength="600"${a.overdue ? ' required' : ''} placeholder="Why was this delayed?"></div>
+        <div class="field form-full"><label for="atRanges">Attach existing documents by number (max 50)</label><input id="atRanges" class="mono" placeholder="e.g. #4, #7, #8-#11, 12-A"></div>
+        <div class="field form-full"><label for="atFiles">Reply letter files (optional, up to 6)</label><input id="atFiles" type="file" multiple><span class="tiny muted">Saved as Private drafts (e.g. 4.1, 4.2) under this letter.</span></div>
+        <div class="field form-full"><label class="group-chk"><input id="atNoLet" type="checkbox"> No letter to attach</label></div>
+        <div class="field form-full"><label class="group-chk"><input id="atEmailDsp" type="checkbox" checked> Email the Despatch Clerk</label></div>
+        <div class="form-full" style="display:flex;justify-content:flex-end;gap:8px">
+          <button type="button" class="btn btn-secondary btn-sm" id="atCancelBtn">Cancel</button>
+          <button type="submit" class="btn btn-sage btn-sm" id="atSaveBtn">Submit ATR</button>
+        </div>
+      </form>
+    `;
+    $('drawerBackdrop').hidden = false;
+    $('atCancelBtn').addEventListener('click', () => { $('drawerBackdrop').hidden = true; });
+    $('atrForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      withBusy($('atSaveBtn'), async () => {
+        try {
+          const fileInputs = Array.from(($('atFiles').files || [])).slice(0, 6);
+          const letterFiles = [];
+          for (const f of fileInputs) {
+            const b = await readFileAsBase64(f);
+            letterFiles.push(Object.assign({}, b, { kind: 'Reply to the sender' }));
+          }
+          const res = await apiCall('letters.atr', {
+            actionId,
+            atrSummary: $('atSummary').value.trim(),
+            verbalOrders: $('atVerbal').value.trim(),
+            delayReason: $('atDelay').value.trim(),
+            attachedDocNos: $('atRanges').value.trim(),
+            noLetterToAttach: $('atNoLet').checked,
+            emailDespatchClerk: $('atEmailDsp').checked,
+            letterFiles
+          });
+          state.waPrompt = res.whatsapp || [];
+          $('drawerBackdrop').hidden = true;
+          toast(res.message || 'ATR submitted.');
+          await loadLettersData(true);
+        } catch (err) { toast(err.message); }
+      });
+    });
+  }
+
+  function openReviewLetterDrawer(actionId) {
+    const a = findLetterAction(actionId);
+    if (!a) return;
+    $('drawerTitle').textContent = `Review ${a.DocNo ? '· #' + a.DocNo : ''}`;
+    $('drawerBody').innerHTML = `
+      <div class="snippet" style="margin-bottom:12px">
+        <div><strong>${esc(a.Subject)}</strong></div>
+        <div class="small muted">From ${esc(a.CoordinatorName)} · ATR: ${esc(a.AtrSummary)}</div>
+        ${a.DelayReason ? `<div class="small" style="color:var(--danger)">Delay reason: ${esc(a.DelayReason)}</div>` : ''}
+      </div>
+      <form id="revForm" class="form-grid">
+        <div class="field form-full"><label for="rvComment">Comment (required when returning)</label><textarea id="rvComment"></textarea></div>
+        <div class="field form-full"><label for="rvVerbal">Verbal orders (optional one line)</label><input id="rvVerbal"></div>
+        <div class="form-full" style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn btn-danger-outline btn-sm" id="rvReturnBtn">Return for correction</button>
+          <button type="button" class="btn btn-sage btn-sm" id="rvCloseBtn">Close &amp; approve for despatch</button>
+        </div>
+      </form>
+    `;
+    $('drawerBackdrop').hidden = false;
+    const submitDecision = (decision, btn) => withBusy(btn, async () => {
+      try {
+        const res = await apiCall('letters.review', {
+          actionId, decision, comment: $('rvComment').value.trim(), verbalOrders: $('rvVerbal').value.trim()
+        });
+        state.waPrompt = res.whatsapp || [];
+        $('drawerBackdrop').hidden = true;
+        toast(res.message || 'Review saved.');
+        await loadLettersData(true);
+      } catch (err) { toast(err.message); }
+    });
+    $('rvReturnBtn').addEventListener('click', () => submitDecision('Return', $('rvReturnBtn')));
+    $('rvCloseBtn').addEventListener('click', () => submitDecision('Close', $('rvCloseBtn')));
+  }
+
+  function openNewLetterDrawer() {
+    const reviewers = (state.data.officeStaff || []).filter((s) => ['Officer', 'Admin', 'Publisher', 'Administrator'].includes(s.role));
+    const list = reviewers.length ? reviewers : (state.data.officeStaff || []);
+    $('drawerTitle').textContent = 'New letter (for review in 3 days)';
+    $('drawerBody').innerHTML = `
+      <form id="newLetForm" class="form-grid">
+        <div class="field form-full"><label for="nlSubj">Subject *</label><input id="nlSubj" required></div>
+        <div class="field form-full"><label for="nlRev">Reviewer (Publisher / Administrator) *</label><select id="nlRev" required>${list.map((s) => `<option value="${esc(s.email)}">${esc(s.fullName)} (${esc(roleLabel(s.role))})</option>`).join('')}</select></div>
+        <div class="field"><label for="nlPri">Priority</label><select id="nlPri">${PRIORITIES.map((p) => `<option value="${esc(p)}"${p === 'Ordinary' ? ' selected' : ''}>${esc(p)}</option>`).join('')}</select></div>
+        <div class="field"><label for="nlAttach">Attach docs (e.g. #4, #8-#10)</label><input id="nlAttach" class="mono"></div>
+        <div class="field form-full"><label for="nlFile">Draft file (optional)</label><input id="nlFile" type="file"></div>
+        <div class="field form-full"><label for="nlNote">Note</label><textarea id="nlNote"></textarea></div>
+        <div class="form-full" style="display:flex;justify-content:flex-end;gap:8px">
+          <button type="button" class="btn btn-secondary btn-sm" id="nlCancelBtn">Cancel</button>
+          <button type="submit" class="btn btn-sm" id="nlSaveBtn">Send for review</button>
+        </div>
+      </form>
+    `;
+    $('drawerBackdrop').hidden = false;
+    $('nlCancelBtn').addEventListener('click', () => { $('drawerBackdrop').hidden = true; });
+    $('newLetForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      withBusy($('nlSaveBtn'), async () => {
+        try {
+          const f = $('nlFile').files && $('nlFile').files[0];
+          const res = await apiCall('letters.newLetter', {
+            subject: $('nlSubj').value.trim(),
+            reviewerEmail: $('nlRev').value,
+            priority: $('nlPri').value,
+            attachedDocNos: $('nlAttach').value.trim(),
+            note: $('nlNote').value.trim(),
+            file: f ? await readFileAsBase64(f) : null
+          });
+          state.waPrompt = res.whatsapp || [];
+          $('drawerBackdrop').hidden = true;
+          toast(res.message || 'New letter sent for review.');
+          await loadLettersData(true);
+        } catch (err) { toast(err.message); }
+      });
+    });
+  }
+
+  function openLetterHistoryDrawer(actionId) {
+    const a = findLetterAction(actionId);
+    if (!a) return;
+    $('drawerTitle').textContent = `Action History ${a.DocNo ? '· #' + a.DocNo : ''}`;
+    $('drawerBody').innerHTML = `
+      <h3 style="margin:0 0 8px">${esc(a.Subject)}</h3>
+      <p class="small muted" style="margin:0 0 12px">State: <strong>${esc(a.State)}</strong> · Priority: ${esc(a.Priority)} · Due: ${esc(fmtDate(a.DueDate))}</p>
+      ${DM_LET ? DM_LET.renderHistoryHtml(a.history || [], esc, fmtDate) : ''}
+    `;
+    $('drawerBackdrop').hidden = false;
+  }
+
   /* -------------------- View: Saved (Device-Only Favourites) -------------------- */
   function renderSaved() {
     const ids = getSavedIds();
@@ -3711,7 +4154,10 @@
         navigateTo('docs');
         setTimeout(() => { const f = $('wizScanInput'); if (f) f.click(); }, 150);
       } else if (act === 'letter') navigateTo('draft');
-      else if (act === 'send') navigateTo('outward');
+      else if (act === 'send') {
+        navigateTo('letters');
+        setTimeout(() => openAssignLetterDrawer(), 120);
+      }
       return;
     }
 
