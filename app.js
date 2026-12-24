@@ -411,7 +411,12 @@
     $('authBtn').textContent = loggedIn ? 'Sign out' : 'Sign in (OTP)';
     $('authBtn').title = loggedIn ? `Signed in as ${state.user.fullName} (${state.user.email})` : 'Sign in with Email OTP';
     $('authBtn').className = loggedIn ? 'btn btn-secondary btn-sm' : 'btn btn-seal btn-sm';
-    $('modeBadge').textContent = IS_DEMO ? 'Demo' : 'Live';
+    const badge = $('modeBadge');
+    badge.textContent = IS_DEMO ? 'Demo' : 'Live';
+    badge.hidden = false;
+    badge.style.background = IS_DEMO ? '' : 'var(--sage-soft)';
+    badge.style.color = IS_DEMO ? '' : 'var(--sage)';
+    badge.style.borderColor = IS_DEMO ? '' : '#b5dfd0';
   }
 
   /* -------------------- View 1: Public Circulars -------------------- */

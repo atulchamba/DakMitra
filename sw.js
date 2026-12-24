@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE_NAME = 'dakmitra-shell-v3';
+const CACHE_NAME = 'dakmitra-shell-v4';
 const STATIC_ASSETS = [
   './icons/favicon-32.png',
   './icons/logo-192.png',
@@ -13,10 +13,10 @@ const STATIC_ASSETS = [
 const APP_SHELL = [
   './',
   './index.html',
-  './styles.css',
-  './site-config.js',
-  './demo-data.js',
-  './app.js'
+  './styles.css?v=4',
+  './site-config.js?v=4',
+  './demo-data.js?v=4',
+  './app.js?v=4'
 ];
 
 self.addEventListener('install', (event) => {
@@ -59,9 +59,9 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // HTML/JS/CSS: network-first with offline cache fallback
+  // HTML/JS/CSS: revalidate with server ('no-cache') so config updates never get stuck behind HTTP cache
   event.respondWith(
-    fetch(req).then((res) => {
+    fetch(req.mode === 'navigate' ? req : new Request(req, { cache: 'no-cache' })).then((res) => {
       if (res && res.ok) {
         const copy = res.clone();
         caches.open(CACHE_NAME).then((c) => c.put(req, copy));
