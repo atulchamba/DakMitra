@@ -47,15 +47,14 @@ function ensureSheetSchema_(ss, tableKey) {
     headerRange.setFontColor('#ffffff');
     sh.setFrozenRows(1);
     sh.setColumnWidths(1, width, 155);
+    // Enforce plain-text formatting once when schema is initialized/migrated
+    (def.textCols || []).forEach(function (colName) {
+      const idx = def.headers.indexOf(colName);
+      if (idx !== -1) {
+        sh.getRange(2, idx + 1, Math.max(1, sh.getMaxRows() - 1), 1).setNumberFormat('@');
+      }
+    });
   }
-
-  // Enforce plain-text formatting on ID / phone / register-number columns
-  (def.textCols || []).forEach(function (colName) {
-    const idx = def.headers.indexOf(colName);
-    if (idx !== -1) {
-      sh.getRange(2, idx + 1, Math.max(1, sh.getMaxRows() - 1), 1).setNumberFormat('@');
-    }
-  });
   return sh;
 }
 
@@ -211,6 +210,13 @@ function appendRecord_(tableKey, record) {
     return record[h] == null ? '' : String(record[h]);
   });
   const nextRow = Math.max(2, sh.getLastRow() + 1);
+  if (nextRow > sh.getMaxRows()) {
+    sh.insertRowsAfter(sh.getMaxRows(), 200);
+    (def.textCols || []).forEach(function (colName) {
+      const idx = def.headers.indexOf(colName);
+      if (idx !== -1) sh.getRange(nextRow, idx + 1, 200, 1).setNumberFormat('@');
+    });
+  }
   sh.getRange(nextRow, 1, 1, def.headers.length).setValues([row]);
   return Object.assign({ _row: nextRow }, record);
 }

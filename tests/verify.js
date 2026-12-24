@@ -144,3 +144,16 @@ assert.strictEqual(appSrc.includes('data-pick-group="BPO"'), true, 'Expected 1-t
 assert.strictEqual(appSrc.includes('data-pick-group="BEEO"'), true, 'Expected 1-tap All BEEOs selector');
 assert.strictEqual(appSrc.includes("/^[=+\\-@\\t\\r]/"), true, 'Expected CSV formula-injection guard');
 console.log('PASS: Outward picker shows all 31 recipient offices with 1-tap group selectors and formula-safe CSV export.');
+
+// 9. Verify all internal *_ helper calls in apps-script/*.gs exist
+const gsDefined = new Set();
+const gsSources = gsFiles.map((rel) => ({ rel, src: fs.readFileSync(path.join(ROOT, rel), 'utf8') }));
+for (const { src } of gsSources) {
+  for (const m of src.matchAll(/^function\s+([A-Za-z0-9_]+)\s*\(/gm)) gsDefined.add(m[1]);
+}
+for (const { rel, src } of gsSources) {
+  for (const m of src.matchAll(/\b([A-Za-z0-9]+_)\s*\(/g)) {
+    assert.strictEqual(gsDefined.has(m[1]), true, `Undefined helper ${m[1]}() called in ${rel}`);
+  }
+}
+console.log(`PASS: All internal Apps Script helper calls resolve (${gsDefined.size} functions defined).`);

@@ -213,7 +213,8 @@ function runNightlyBackup() {
 }
 
 function continueNightlyBackup(startedAt) {
-  const started = startedAt || Date.now();
+  // When invoked by a time-based trigger, Google passes an event object instead of a timestamp.
+  const started = typeof startedAt === 'number' && isFinite(startedAt) ? startedAt : Date.now();
   const backupRootId = getProp_('BACKUPS_FOLDER_ID');
   const rootId = getProp_('ROOT_FOLDER_ID');
   const stamp = getProp_('BACKUP_PENDING_DAY', todayDateIso_());
@@ -258,10 +259,12 @@ function continueNightlyBackup(startedAt) {
   }
 
   if (queue.length) {
-    setProp_('BACKUP_QUEUE_JSON', JSON.stringify(queue));
+    // Keep persisted queue safely under Apps Script's ~9 KB per-property limit.
+    const trimmed = queue.slice(0, 180);
+    setProp_('BACKUP_QUEUE_JSON', JSON.stringify(trimmed));
     clearHandlerTriggers_(AUTOMATIONS.BACKUP_CONTINUE_FN);
     ScriptApp.newTrigger(AUTOMATIONS.BACKUP_CONTINUE_FN).timeBased().after(60 * 1000).create();
-    return { copied: copied, remaining: true, left: queue.length };
+    return { copied: copied, remaining: true, left: trimmed.length, overflow: queue.length > trimmed.length };
   }
 
   setProp_('BACKUP_QUEUE_JSON', '[]');
