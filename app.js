@@ -1552,9 +1552,12 @@
             <div class="ref-upload-row">
               <label class="btn btn-secondary btn-sm ref-file-label" for="dfRefFile">📎 Upload letter / file</label>
               <input id="dfRefFile" type="file" accept=".pdf,image/jpeg,image/png,image/webp,text/plain" hidden>
+              <button type="button" class="btn btn-seal btn-sm" id="dfReplyFillBtn"${hasAnyRef ? '' : ' disabled'} title="Use AI to fill Subject, Ref., Intervention, and Addressee (To)">↩ Reply</button>
+            </div>
+            <div class="tiny muted" style="margin-top:6px">
               ${df.refFile
                 ? `<span class="ref-file-chip" title="${esc(df.refFile.name)}"><span>${esc(df.refFile.name + refFileSize)}</span><button type="button" id="dfClearFileBtn" aria-label="Remove uploaded file">✕</button></span>`
-                : '<span class="tiny muted">Optional PDF, JPG, PNG, WebP, or TXT (up to 10 MB)</span>'}
+                : 'Choose <strong>either</strong> a letter above <strong>or</strong> upload a file (PDF, JPG, PNG, WebP, TXT · max 10 MB), then tap <strong>Reply</strong>.'}
             </div>
 
             ${selectedItem ? `
@@ -1684,21 +1687,19 @@
       if (!val) {
         df.linkedInwardId = '';
         df.linkedDispatchId = '';
-        df.refContext = '';
         renderDraft();
         return;
       }
       const chosen = allItems.find((x) => x.key === val);
       if (!chosen) return;
+      const hadFile = !!df.refFile;
+      df.refFile = null; // Either dropdown letter OR uploaded file
       df.linkedInwardId = chosen.kind === 'inward' ? chosen.id : '';
       df.linkedDispatchId = chosen.kind === 'dispatch' ? chosen.id : '';
-      df.refContext = buildRefContextString(chosen);
-      df.subject = chosen.subject ? ('Reply to: ' + chosen.subject) : df.subject;
-      df.interventionId = chosen.interventionId || df.interventionId;
-      const inferredTo = [chosen.senderName, chosen.senderOffice].filter(Boolean).join('\n');
-      if (inferredTo) df.addresseeText = inferredTo;
       renderDraft();
-      toast(`Linked ${chosen.numberLabel}. Click Generate to draft your AI reply.`);
+      toast(hadFile
+        ? `Selected ${chosen.numberLabel} (cleared uploaded file). Tap Reply to auto-fill details with AI.`
+        : `Selected ${chosen.numberLabel}. Tap Reply to auto-fill Subject, Ref., Intervention, and To.`);
     });
 
     if ($('dfShowAllRef')) {
@@ -1717,15 +1718,70 @@
         const inferredMime = read.mimeType && read.mimeType !== 'application/octet-stream'
           ? read.mimeType
           : (ext.endsWith('.pdf') ? 'application/pdf' : ext.endsWith('.txt') ? 'text/plain' : 'image/jpeg');
+        const hadDropdown = !!(df.linkedInwardId || df.linkedDispatchId);
+        df.linkedInwardId = ''; // Either dropdown letter OR uploaded file
+        df.linkedDispatchId = '';
         df.refFile = { name: read.name, mimeType: inferredMime, base64: read.base64, size: file.size };
         df.draftId = '';
         df.status = '';
         renderDraft();
-        toast(`Attached "${read.name}" for AI reply drafting.`);
+        toast(hadDropdown
+          ? `Attached "${read.name}" (cleared selected letter). Tap Reply to auto-fill details with AI.`
+          : `Attached "${read.name}". Tap Reply to auto-fill Subject, Ref., Intervention, and To.`);
       } catch (err) {
         toast(err.message);
       }
     });
+
+    if ($('dfReplyFillBtn')) {
+      $('dfReplyFillBtn').addEventListener('click', () => withBusy($('dfReplyFillBtn'), async () => {
+        if (!selectedItem && !df.refFile) {
+          toast('Choose a received letter from the dropdown or upload a file first.');
+          return;
+        }
+        try {
+          if (IS_DEMO) {
+            const filled = [];
+            if (selectedItem) {
+              if (selectedItem.subject) { df.subject = 'Reply to: ' + selectedItem.subject; filled.push('Subject'); }
+              const refStr = buildRefContextString(selectedItem);
+              if (refStr) { df.refContext = refStr; filled.push('Ref.'); }
+              if (selectedItem.interventionId) { df.interventionId = selectedItem.interventionId; filled.push('Intervention'); }
+              const toStr = [selectedItem.senderName, selectedItem.senderOffice].filter(Boolean).join('\n');
+              if (toStr) { df.addresseeText = toStr; filled.push('Addressee'); }
+            } else if (df.refFile) {
+              const stem = df.refFile.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+              df.subject = 'Reply to: ' + (stem || 'Attached letter');
+              df.refContext = 'Uploaded file: ' + df.refFile.name;
+              filled.push('Subject', 'Ref.');
+            }
+            renderDraft();
+            toast(`Demo filled: ${filled.join(', ')}. Review and click Generate when ready.`);
+            return;
+          }
+          const res = await apiCall('ai.analyzeReplyRef', {
+            linkedInwardId: df.refFile ? '' : df.linkedInwardId,
+            linkedDispatchId: df.refFile ? '' : df.linkedDispatchId,
+            refFile: df.refFile ? {
+              name: df.refFile.name,
+              mimeType: df.refFile.mimeType,
+              base64: df.refFile.base64
+            } : null
+          });
+          const filled = [];
+          if (res.subject) { df.subject = res.subject; filled.push('Subject'); }
+          if (res.refContext) { df.refContext = res.refContext; filled.push('Ref.'); }
+          if (res.interventionId) { df.interventionId = res.interventionId; filled.push('Intervention'); }
+          if (res.addresseeText) { df.addresseeText = res.addresseeText; filled.push('Addressee'); }
+          renderDraft();
+          toast(filled.length
+            ? `AI filled: ${filled.join(', ')}. Review before generating.`
+            : 'Could not extract reply fields — please fill them manually.');
+        } catch (err) {
+          toast(err.message);
+        }
+      }));
+    }
 
     if ($('dfClearFileBtn')) {
       $('dfClearFileBtn').addEventListener('click', () => {

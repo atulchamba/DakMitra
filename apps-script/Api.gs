@@ -74,6 +74,7 @@ function doPost(e) {
       'outward.recipientStatus': function () { return updateRecipientStatus_(ctx, payload); },
       'search.archive': function () { return searchOfficeArchive_(ctx, payload); },
       'ai.ocrInward': function () { return ocrInwardScan_(ctx, payload); },
+      'ai.analyzeReplyRef': function () { return analyzeReplyReference_(ctx, payload); },
       'ai.draft': function () { return generateAiDraft_(ctx, payload); },
       'draft.approve': function () { return approveDraft_(ctx, payload); },
       'office.saveLetterhead': function () { return saveOfficeLetterhead_(ctx, payload); },

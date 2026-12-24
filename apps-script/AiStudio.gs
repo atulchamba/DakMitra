@@ -245,6 +245,10 @@ function loadReferenceLetterContext_(ctx, payload) {
 
   const linkedInwardId = normalizeText_(payload.linkedInwardId);
   const linkedDispatchId = normalizeText_(payload.linkedDispatchId);
+  const hasUploadedFile = !!(payload.refFile && payload.refFile.base64);
+  if ((linkedInwardId || linkedDispatchId) && hasUploadedFile) {
+    throw new Error('Choose either a received letter from the dropdown or upload a file, not both.');
+  }
 
   if (linkedInwardId) {
     const inRow = readRecords_('InwardRegister').find(function (r) {
@@ -360,8 +364,62 @@ function loadReferenceLetterContext_(ctx, payload) {
 }
 
 /**
+ * Analyzes either a chosen received letter OR an uploaded file using Gemini AI
+ * to pre-fill Subject, Ref., Intervention, and Addressee (To) when Reply is clicked.
+ */
+function analyzeReplyReference_(ctx, payload) {
+  const ref = loadReferenceLetterContext_(ctx, payload || {});
+  if (!ref.hasReference) {
+    throw new Error('Choose a received letter from the dropdown or upload a file first.');
+  }
+
+  const officeInts = readRecords_('Interventions').filter(function (i) {
+    return i.OfficeId === ctx.officeId && toBool_(i.Active);
+  });
+  const validIntIds = {};
+  officeInts.forEach(function (i) { validIntIds[i.InterventionId] = true; });
+  const intCatalog = officeInts.map(function (i) {
+    return i.InterventionId + ' => ' + (i.Code ? i.Code + ': ' : '') + i.Name;
+  }).join('\n');
+
+  const prompt = [
+    'You are an office correspondence assistant for ' + ctx.activeOffice.officeName + ' (Himachal Pradesh Education Department).',
+    'Read the received letter or uploaded document carefully (English and/or Hindi Devanagari).',
+    'Extract fields to prepare an official REPLY letter addressed back to its sender.',
+    'Return ONLY valid JSON with these exact keys:',
+    '{',
+    '  "subject": "Reply subject line (concise, e.g. Reply to: ... or regarding ...)",',
+    '  "refContext": "Letter No. <number> dated <DD-MM-YYYY> of <issuing office>",',
+    '  "interventionId": "<exact InterventionId from the list below that best matches, or empty string>",',
+    '  "addresseeText": "<sender designation and office address across short lines for the To, block>"',
+    '}',
+    'Do NOT invent letter numbers, dates, or addresses. Use an empty string for anything unreadable.',
+    '',
+    'Available Interventions for this office:',
+    intCatalog || '(none configured)',
+    '',
+    ref.contextText
+  ].join('\n');
+
+  const out = callGemini_([{ text: prompt }].concat(ref.inlineParts), 'application/json');
+  const parsed = parseJsonSafe_(out.text, {}) || {};
+  const rawIntId = normalizeText_(parsed.interventionId);
+  const matchedIntId = validIntIds[rawIntId]
+    ? rawIntId
+    : (validIntIds[ref.inferredInterventionId] ? ref.inferredInterventionId : '');
+
+  return {
+    subject: normalizeText_(parsed.subject) || ref.inferredSubject,
+    refContext: normalizeText_(parsed.refContext) || ref.refSummary,
+    interventionId: matchedIntId,
+    addresseeText: normalizeText_(parsed.addresseeText) || ref.inferredAddressee,
+    model: out.model
+  };
+}
+
+/**
  * Drafts formal Indian/HP government correspondence in any of the 6 manual formats.
- * Optionally grounds the draft in a selected received letter and/or a newly uploaded file.
+ * Optionally grounds the draft in either a selected received letter OR a newly uploaded file.
  */
 function generateAiDraft_(ctx, payload) {
   const format = assertInList_(payload.format || 'Letter', ENUMS.MANUAL_FORMATS, 'format');
