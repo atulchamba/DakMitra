@@ -140,24 +140,78 @@ function ocrInwardScan_(ctx, payload) {
   };
 }
 
-function stripLeadingSubjectLine_(bodyText) {
-  const lines = String(bodyText || '').split(/\r?\n/);
-  let seenNonEmpty = 0;
-  const out = [];
-  let removed = false;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (line.trim()) seenNonEmpty++;
-    if (!removed && seenNonEmpty <= 8 && /^\s*(?:Subject|Sub\.?)\s*:/i.test(line)) {
-      removed = true;
-      if (i + 1 < lines.length && !lines[i + 1].trim() && out.length && !out[out.length - 1].trim()) {
-        i++;
+function formatDateNumeric_(iso) {
+  const s = normalizeText_(iso || todayDateIso_()).slice(0, 10);
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? (m[3] + '-' + m[2] + '-' + m[1]) : formatDateDisplay_(s);
+}
+
+function normalizeLetterBody_(bodyText, format) {
+  const raw = String(bodyText || '').replace(/\r\n/g, '\n');
+  const lines = raw.split('\n');
+  const isLetterLike = !format || format === 'Letter' || format === 'D.O. Letter';
+  let idx = 0;
+
+  while (idx < lines.length && idx < 22) {
+    const t = lines[idx].trim();
+    if (!t) { idx++; continue; }
+    if (/^(?:Subject|Sub\.?)\s*:/i.test(t) || /^Ref(?:erence)?\.?\s*:/i.test(t)) {
+      idx++;
+      continue;
+    }
+    if (isLetterLike && /^(?:From|To)\s*[,:]?\s*$/i.test(t)) {
+      idx++;
+      while (idx < lines.length && lines[idx].trim() && !/^(?:Subject|Sub\.?|Ref\.?|Sir|Madam|Dear|1\.)/i.test(lines[idx].trim())) {
+        idx++;
       }
       continue;
     }
-    out.push(line);
+    if (isLetterLike && /^(?:Respected\s+)?Sir\s*\/?\s*Madam\s*[,:]?\s*$/i.test(t)) {
+      idx++;
+      continue;
+    }
+    if (format === 'D.O. Letter' && /^Dear\s+(?:Shri\/Smt\.?|Sir\/Madam|Shri|Smt\.)[^,\n]*,?\s*$/i.test(t)) {
+      idx++;
+      continue;
+    }
+    if ((format === 'Office Memorandum' || format === 'Office Order') && /^(?:OFFICE MEMORANDUM|OFFICE ORDER)\s*$/i.test(t)) {
+      idx++;
+      continue;
+    }
+    break;
   }
-  return removed ? out.join('\n').replace(/^\s+/, '') : String(bodyText || '');
+
+  let cleaned = lines.slice(idx);
+  if (format === 'Letter' || format === 'D.O. Letter') {
+    while (cleaned.length && !cleaned[cleaned.length - 1].trim()) cleaned.pop();
+    if (cleaned.length && /^Yours\s+(?:faithfully|sincerely)\s*,?\s*$/i.test(cleaned[cleaned.length - 1].trim())) {
+      cleaned.pop();
+    }
+    while (cleaned.length && !cleaned[cleaned.length - 1].trim()) cleaned.pop();
+  }
+  return cleaned.join('\n').trim();
+}
+
+function stripLeadingSubjectLine_(bodyText) {
+  return normalizeLetterBody_(bodyText, '');
+}
+
+function formatLetterBodyHtml_(bodyText, format) {
+  const clean = normalizeLetterBody_(bodyText, format);
+  if (!clean) return '';
+  const blocks = clean.split(/\n\s*\n+/);
+  const paras = [];
+  blocks.forEach(function (blk) {
+    blk.split(/\n(?=\s*\d+[.)]\s+[A-Z])/).forEach(function (p) {
+      const t = p.trim();
+      if (t) paras.push(t);
+    });
+  });
+  return paras.map(function (p) {
+    const isShortList = format === 'Endorsement' && /^\d+[.)]\s+/.test(p) && p.length < 140;
+    const cls = isShortList ? 'para-plain' : 'para';
+    return '<p class="' + cls + '">' + escapeHtml_(p).replace(/\n/g, '<br>') + '</p>';
+  }).join('');
 }
 
 function loadDriveInlinePart_(driveFileId) {
@@ -323,12 +377,12 @@ function generateAiDraft_(ctx, payload) {
   }
 
   const formatGuide = {
-    'Letter': 'Formal Government Letter body with "From:", "To:", "Ref.:", "Sir/Madam,", numbered paragraphs, and "Yours faithfully," (do NOT include a Subject: line).',
-    'Office Memorandum': 'Office Memorandum (O.M.) body with third-person concise paragraphs and "To:" list at bottom (do NOT repeat the "OFFICE MEMORANDUM" heading or Subject: line).',
-    'Office Order': 'Office Order body with crisp operative directions, effective date, and distribution list (do NOT repeat the "OFFICE ORDER" heading or Subject: line).',
-    'D.O. Letter': 'Demi-Official (D.O.) Letter body with personal salutation "Dear Shri/Smt.", concise collaborative tone, and "Yours sincerely," (do NOT include a Subject: line).',
-    'U.O. Note': 'Unofficial (U.O.) Note body with brief contextual note for inter-office concurrence/comments and "U.O. No. & Date" block at bottom (do NOT include a Subject: line).',
-    'Endorsement': 'Endorsement copying a parent communication with "Copy forwarded to:" numbered list stating "for information / necessary action" (do NOT include a Subject: line).'
+    'Letter': 'Formal Government Letter body paragraphs ONLY, numbered "1. ...", "2. ..." in the classic Himachal Pradesh Education Department style (e.g., "1. I am directed to invite your attention to...", "2. In view of the above, you are requested to..."). Do NOT include From:, To:, Subject:, Ref.:, Sir/Madam, or Yours faithfully,.',
+    'Office Memorandum': 'Office Memorandum (O.M.) body paragraphs ONLY, numbered third-person concise paragraphs (do NOT repeat the "OFFICE MEMORANDUM" heading or Subject:/Ref.: lines).',
+    'Office Order': 'Office Order body paragraphs ONLY, crisp operative directions and effective date (do NOT repeat the "OFFICE ORDER" heading or Subject:/Ref.: lines).',
+    'D.O. Letter': 'Demi-Official (D.O.) Letter body paragraphs ONLY, concise collaborative tone (do NOT include Subject:, Ref.:, Dear Shri/Smt., or Yours sincerely,).',
+    'U.O. Note': 'Unofficial (U.O.) Note body paragraphs ONLY, brief contextual note for inter-office concurrence/comments (do NOT include Subject: or Ref.: lines).',
+    'Endorsement': 'Endorsement body ONLY, with "Copy forwarded to:" numbered list stating "for information / necessary action" (do NOT include Subject: or Ref.: lines).'
   }[format];
 
   const promptLines = [
@@ -339,7 +393,7 @@ function generateAiDraft_(ctx, payload) {
     'Addressee: ' + addresseeText,
     'Reference context: ' + combinedRefContext,
     'Key points from staff (keep faithful, do not invent facts/dates/amounts): ' + normalizeText_(payload.keyPoints),
-    'IMPORTANT FORMATTING RULE: The letterhead template already prints the office header, format heading, and "Subject:" line above the body. Do NOT repeat the "Subject:" / "Sub.:" line inside the body text.'
+    'IMPORTANT FORMATTING RULE: The letterhead template automatically prints the office banner, No., Date (DD-MM-YYYY), To, bold Subject:, Ref.:, salutation (Sir/Madam,), closing (Yours faithfully,), signature block, Encl.-1:, and Copy to:. Return ONLY the clean body paragraphs separated by blank lines — do NOT repeat any of those header or closing lines.'
   ];
   if (ref.hasReference) {
     promptLines.push(
@@ -354,17 +408,17 @@ function generateAiDraft_(ctx, payload) {
   let bodyText;
   if (needSubjectFromAi) {
     promptLines.push(
-      'Return ONLY valid JSON with keys: { "subject": "concise official subject line", "bodyText": "clean ready-to-approve plain text without markdown symbols like ** or ## and without repeating the Subject: line" }.'
+      'Return ONLY valid JSON with keys: { "subject": "concise official subject line", "bodyText": "clean numbered body paragraphs only, plain text without markdown symbols like ** or ##" }.'
     );
     out = callGemini_([{ text: promptLines.join('\n') }].concat(ref.inlineParts), 'application/json');
     const parsed = parseJsonSafe_(out.text, null);
     subject = normalizeText_(parsed && parsed.subject) || 'Official reply to attached letter';
-    bodyText = stripLeadingSubjectLine_(normalizeText_(parsed && parsed.bodyText) || out.text.trim());
+    bodyText = normalizeLetterBody_(normalizeText_(parsed && parsed.bodyText) || out.text.trim(), format);
   } else {
     subject = subject || ref.inferredSubject;
     promptLines.push('Write clean, crisp, ready-to-approve plain text (no markdown symbols like ** or ##).');
     out = callGemini_([{ text: promptLines.join('\n') }].concat(ref.inlineParts));
-    bodyText = stripLeadingSubjectLine_(out.text.trim());
+    bodyText = normalizeLetterBody_(out.text.trim(), format);
   }
 
   const saved = appendRecord_('Drafts', {
@@ -429,6 +483,8 @@ function approveDraft_(ctx, payload) {
       refNo: 'DRAFT-APPROVED',
       date: todayDateIso_(),
       subject: updated.Subject,
+      refContext: normalizeText_(payload.refContext || updated.RefContext),
+      enclosures: normalizeText_(payload.enclosures),
       addresseeText: updated.AddresseeText,
       copyToText: updated.CopyToText,
       bodyText: updated.BodyText,
@@ -447,43 +503,79 @@ function approveDraft_(ctx, payload) {
 }
 
 /**
- * Generates an A4 PDF on the issuing office's coloured letterhead with optional logo.
+ * Generates an A4 PDF on the issuing office's coloured letterhead matching the
+ * official Samagra Shiksha / HP Education Department letter format.
  */
 function generateLetterheadPdf_(ctx, data) {
   const office = readRecords_('Offices').find(function (o) { return o.OfficeId === (data.officeId || ctx.officeId); });
   if (!office) throw new Error('Office not found for letterhead.');
-  const primary = safeHexColor_(office.PrimaryColor, '#132a2e');
-  const accent = safeHexColor_(office.AccentColor, '#b5452e');
+  const primary = safeHexColor_(office.PrimaryColor, '#0b4fa3');
+  const accent = safeHexColor_(office.AccentColor, '#f29d12');
   const logoUrl = safeHttpsUrl_(office.LogoUrl);
+  const format = data.format || 'Letter';
+  const isLetterLike = format === 'Letter' || format === 'D.O. Letter';
+  const showSigName = data.signatoryName && data.signatoryName !== 'System Administrator';
+  const refNoText = data.refNo && data.refNo !== 'DRAFT-APPROVED'
+    ? data.refNo
+    : ((office.Code || 'OFF') + '-__________');
 
   const html =
     '<!DOCTYPE html><html><head><meta charset="utf-8"><style>' +
-    'body{font-family:Georgia,"Noto Sans Devanagari",serif;color:#1f2428;margin:0;padding:28px 34px;font-size:12pt;line-height:1.5}' +
-    '.lh{border-bottom:3px solid ' + primary + ';padding-bottom:10px;margin-bottom:16px;display:flex;align-items:center;gap:14px}' +
-    '.lh-bar{height:4px;background:' + accent + ';margin-bottom:16px}' +
-    '.lh-logo{max-height:64px;max-width:64px}' +
-    '.lh-title{font-size:14pt;font-weight:bold;color:' + primary + ';margin:0}' +
-    '.lh-sub{font-size:10pt;color:#444;margin:2px 0 0}' +
-    '.meta{display:flex;justify-content:space-between;font-size:10.5pt;margin-bottom:14px;font-family:monospace}' +
-    '.fmt{text-align:center;font-weight:bold;text-transform:uppercase;letter-spacing:.08em;color:' + accent + ';margin:10px 0 14px}' +
-    '.subj{font-weight:bold;margin:10px 0}' +
-    '.body{white-space:pre-wrap;margin:12px 0 28px}' +
-    '.sig{text-align:right;margin-top:34px}' +
-    '.copy{font-size:10pt;border-top:1px solid #ddd;padding-top:10px;margin-top:26px}' +
+    '@page{size:A4;margin:14mm 16mm}' +
+    'body{font-family:"Times New Roman",Times,Georgia,"Noto Sans Devanagari",serif;color:#111;margin:0;padding:0;font-size:11.5pt;line-height:1.48}' +
+    '.lh-table{width:100%;border-collapse:collapse;background:#eef4fc}' +
+    '.lh-logo-cell{width:76px;padding:10px 12px;vertical-align:middle;text-align:center}' +
+    '.lh-logo{max-height:60px;max-width:60px}' +
+    '.lh-text-cell{padding:10px 14px;border-left:1.5px solid #9aa9bd;vertical-align:middle}' +
+    '.lh-title{font-family:Arial,Helvetica,sans-serif;font-size:13pt;font-weight:bold;color:' + primary + ';margin:0;line-height:1.25}' +
+    '.lh-sub{font-family:Arial,Helvetica,sans-serif;font-size:9.5pt;font-weight:bold;color:' + primary + ';margin:2px 0 0;line-height:1.28}' +
+    '.lh-addr{font-family:Arial,Helvetica,sans-serif;font-size:9pt;color:#1f2937;margin:2px 0 0}' +
+    '.lh-bar{width:100%;border-collapse:collapse;margin-bottom:10px}' +
+    '.lh-bar-p{height:4px;width:70%;background:' + primary + '}' +
+    '.lh-bar-a{height:4px;width:30%;background:' + accent + '}' +
+    '.meta{width:100%;border-collapse:collapse;font-family:Arial,Helvetica,sans-serif;font-size:10.5pt;font-weight:bold;color:' + primary + ';margin:2px 0 16px}' +
+    '.fmt{text-align:center;font-weight:bold;text-transform:uppercase;text-decoration:underline;letter-spacing:.06em;margin:6px 0 12px}' +
+    '.to-lbl{margin:0 0 2px}' +
+    '.to-lines{margin:0 0 16px 76px}' +
+    '.pair{width:100%;border-collapse:collapse;margin:0 0 10px}' +
+    '.pair td{vertical-align:top;padding:0;font-size:11.5pt}' +
+    '.pair .lbl{width:86px;padding-right:8px;white-space:nowrap}' +
+    '.subj td{font-weight:bold}' +
+    '.salut{font-weight:bold;margin:14px 0 8px}' +
+    '.body{margin:8px 0 20px}' +
+    '.para{margin:0 0 10px;text-align:justify;text-indent:36px}' +
+    '.para-plain{margin:0 0 7px;text-align:justify}' +
+    '.sig-wrap{margin:24px 0 16px 54%;text-align:left;font-size:11.5pt;line-height:1.4}' +
+    '.sig-close{margin:0 0 42px}' +
+    '.copy{font-size:10pt;border-top:1px dashed #ccc;padding-top:10px;margin-top:20px;white-space:pre-wrap}' +
     '</style></head><body>' +
-    '<div class="lh">' +
-      (logoUrl ? '<img class="lh-logo" src="' + escapeHtml_(logoUrl) + '" alt="Logo">' : '') +
-      '<div><p class="lh-title">' + escapeHtml_(office.LetterheadTitle || office.OfficeName) + '</p>' +
-      '<p class="lh-sub">' + escapeHtml_(office.LetterheadSubtitle || '') + '</p>' +
-      '<p class="lh-sub">' + escapeHtml_(office.Address || '') + '</p></div>' +
-    '</div><div class="lh-bar"></div>' +
-    '<div class="meta"><span>No.: ' + escapeHtml_(data.refNo || '________') + '</span><span>Date: ' + escapeHtml_(formatDateDisplay_(data.date)) + '</span></div>' +
-    '<p class="fmt">' + escapeHtml_(data.format || 'Letter') + '</p>' +
-    (data.addresseeText ? '<p><strong>To:</strong><br>' + escapeHtml_(data.addresseeText).replace(/\n/g, '<br>') + '</p>' : '') +
-    '<p class="subj">Subject: ' + escapeHtml_(data.subject || '') + '</p>' +
-    '<div class="body">' + escapeHtml_(stripLeadingSubjectLine_(data.bodyText || '')) + '</div>' +
-    '<div class="sig"><strong>' + escapeHtml_(data.signatoryName || '') + '</strong><br>' +
-      escapeHtml_(data.signatoryDesignation || '') + '<br>' + escapeHtml_(office.ShortName || office.OfficeName) + '</div>' +
+    '<table class="lh-table"><tr>' +
+      (logoUrl ? '<td class="lh-logo-cell"><img class="lh-logo" src="' + escapeHtml_(logoUrl) + '" alt="Logo"></td>' : '') +
+      '<td class="lh-text-cell">' +
+        '<p class="lh-title">' + escapeHtml_(office.LetterheadTitle || office.OfficeName) + '</p>' +
+        (office.LetterheadSubtitle ? '<p class="lh-sub">' + escapeHtml_(office.LetterheadSubtitle) + '</p>' : '') +
+        (office.Address ? '<p class="lh-addr">' + escapeHtml_(office.Address) + '</p>' : '') +
+        ((office.Email || office.Phone) ? '<p class="lh-addr">' +
+          escapeHtml_([office.Email, office.Phone].filter(Boolean).join('  |  ')) + '</p>' : '') +
+      '</td>' +
+    '</tr></table>' +
+    '<table class="lh-bar"><tr><td class="lh-bar-p"></td><td class="lh-bar-a"></td></tr></table>' +
+    '<table class="meta"><tr><td>No. ' + escapeHtml_(refNoText) + '</td><td style="text-align:right">Date: ' + escapeHtml_(formatDateNumeric_(data.date)) + '</td></tr></table>' +
+    (format !== 'Letter' ? '<p class="fmt">' + escapeHtml_(format) + '</p>' : '') +
+    (data.addresseeText ? '<p class="to-lbl">To,</p><p class="to-lines">' + escapeHtml_(data.addresseeText).replace(/\n/g, '<br>') + '</p>' : '') +
+    '<table class="pair subj"><tr><td class="lbl">Subject:</td><td>' + escapeHtml_(data.subject || '') + '</td></tr></table>' +
+    (data.refContext ? '<table class="pair"><tr><td class="lbl">Ref.:</td><td>' + escapeHtml_(data.refContext) + '</td></tr></table>' : '') +
+    (isLetterLike ? '<p class="salut">' + (format === 'D.O. Letter' ? 'Dear Shri/Smt.,' : 'Sir/Madam,') + '</p>' : '') +
+    '<div class="body">' + formatLetterBodyHtml_(data.bodyText || '', format) + '</div>' +
+    '<div class="sig-wrap">' +
+      (isLetterLike ? '<p class="sig-close">' + (format === 'D.O. Letter' ? 'Yours sincerely,' : 'Yours faithfully,') + '</p>' : '<p class="sig-close">&nbsp;</p>') +
+      '<p style="margin:0">' +
+        (showSigName ? '<strong>' + escapeHtml_(data.signatoryName) + '</strong><br>' : '') +
+        escapeHtml_(data.signatoryDesignation || office.ShortName || office.OfficeName) + '<br>' +
+        escapeHtml_(office.Address || office.ShortName || office.OfficeName) +
+      '</p>' +
+    '</div>' +
+    (data.enclosures ? '<table class="pair" style="margin-top:14px"><tr><td class="lbl">Encl.-1:</td><td>' + escapeHtml_(data.enclosures) + '</td></tr></table>' : '') +
     (data.copyToText ? '<div class="copy"><strong>Copy to:</strong><br>' + escapeHtml_(data.copyToText).replace(/\n/g, '<br>') + '</div>' : '') +
     '</body></html>';
 

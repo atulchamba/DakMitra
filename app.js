@@ -42,6 +42,7 @@
       linkedInwardId: '',
       linkedDispatchId: '',
       refContext: '',
+      enclosures: '',
       showAllOfficeLetters: false,
       refFile: null,
       draftId: '',
@@ -1103,34 +1104,88 @@
   }
 
   /* -------------------- View 6: AI Draft & Coloured Letterhead PDF -------------------- */
+  function fmtDateNumeric(iso) {
+    const s = String(iso || todayIso()).slice(0, 10);
+    const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return m ? `${m[3]}-${m[2]}-${m[1]}` : s;
+  }
+
   function stripDuplicateSubjectLine(bodyText) {
-    const lines = String(bodyText || '').split(/\r?\n/);
-    let seenNonEmpty = 0;
-    const out = [];
-    let removed = false;
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-      if (line.trim()) seenNonEmpty++;
-      if (!removed && seenNonEmpty <= 8 && /^\s*(?:Subject|Sub\.?)\s*:/i.test(line)) {
-        removed = true;
-        // Drop a single blank line directly following the removed Subject line
-        if (i + 1 < lines.length && !lines[i + 1].trim() && out.length && !out[out.length - 1].trim()) {
-          i++;
+    return normalizeLetterBody(bodyText, '');
+  }
+
+  function normalizeLetterBody(bodyText, format) {
+    const raw = String(bodyText || '').replace(/\r\n/g, '\n');
+    const lines = raw.split('\n');
+    const isLetterLike = !format || format === 'Letter' || format === 'D.O. Letter';
+    let idx = 0;
+
+    // Strip repeated leading header lines (From/To/Subject/Ref/Salutation) already printed on the letterhead
+    while (idx < lines.length && idx < 22) {
+      const t = lines[idx].trim();
+      if (!t) { idx++; continue; }
+      if (/^(?:Subject|Sub\.?)\s*:/i.test(t) || /^Ref(?:erence)?\.?\s*:/i.test(t)) {
+        idx++;
+        continue;
+      }
+      if (isLetterLike && /^(?:From|To)\s*[,:]?\s*$/i.test(t)) {
+        idx++;
+        while (idx < lines.length && lines[idx].trim() && !/^(?:Subject|Sub\.?|Ref\.?|Sir|Madam|Dear|1\.)/i.test(lines[idx].trim())) {
+          idx++;
         }
         continue;
       }
-      out.push(line);
+      if (isLetterLike && /^(?:Respected\s+)?Sir\s*\/?\s*Madam\s*[,:]?\s*$/i.test(t)) {
+        idx++;
+        continue;
+      }
+      if (format === 'D.O. Letter' && /^Dear\s+(?:Shri\/Smt\.?|Sir\/Madam|Shri|Smt\.)[^,\n]*,?\s*$/i.test(t)) {
+        idx++;
+        continue;
+      }
+      if ((format === 'Office Memorandum' || format === 'Office Order') && /^(?:OFFICE MEMORANDUM|OFFICE ORDER)\s*$/i.test(t)) {
+        idx++;
+        continue;
+      }
+      break;
     }
-    return removed ? out.join('\n').replace(/^\s+/, '') : String(bodyText || '');
+
+    let cleaned = lines.slice(idx);
+    // Strip trailing repeated closing (Yours faithfully / sincerely) when template renders signature block
+    if (format === 'Letter' || format === 'D.O. Letter') {
+      while (cleaned.length && !cleaned[cleaned.length - 1].trim()) cleaned.pop();
+      if (cleaned.length && /^Yours\s+(?:faithfully|sincerely)\s*,?\s*$/i.test(cleaned[cleaned.length - 1].trim())) {
+        cleaned.pop();
+      }
+      while (cleaned.length && !cleaned[cleaned.length - 1].trim()) cleaned.pop();
+    }
+    return cleaned.join('\n').trim();
   }
 
-  function sampleDraftText(fmt, subj, addr) {
+  function formatLetterBodyHtml(bodyText, format) {
+    const clean = normalizeLetterBody(bodyText, format);
+    if (!clean) return '';
+    // Split on blank lines, or before a numbered paragraph like "\n2. "
+    const rawParas = clean
+      .split(/\n\s*\n+/)
+      .flatMap((blk) => blk.split(/\n(?=\s*\d+[.)]\s+[A-Z])/))
+      .map((p) => p.trim())
+      .filter(Boolean);
+
+    return rawParas.map((p) => {
+      const isShortListLine = format === 'Endorsement' && /^\d+[.)]\s+/.test(p) && p.length < 140;
+      const cls = isShortListLine ? 'lh-para-plain' : 'lh-para';
+      return `<p class="${cls}">${esc(p)}</p>`;
+    }).join('');
+  }
+
+  function sampleDraftText(fmt, subj) {
     const map = {
-      'Letter': `From:\n${activeOffice().LetterheadTitle}\n\nTo:\n${addr || '[Recipient]'}\n\nSir/Madam,\n\n1. With reference to the subject cited above, action is required on priority basis.\n2. You are requested to submit the compliance note along with supporting scanned documents through DakMitra.\n\nYours faithfully,`,
-      'Office Memorandum': `The undersigned is directed to state that all concerned officials are requested to review the matter and submit concise comments to this office within the stipulated timeline.\n\nAll heads of branches/interventions shall ensure strict adherence.`,
-      'Office Order': `Consequent upon administrative requirements, it is hereby ordered that the work relating to "${subj}" shall be coordinated by the concerned officer/assistant with immediate effect.\n\nThese orders shall come into force immediately.`,
-      'D.O. Letter': `Dear Shri/Smt.,\n\nI am writing personally regarding "${subj}". Your prompt intervention will help the district office compile verified records on time.\n\nI shall be grateful if the required report is shared by return via DakMitra.\n\nWith warm regards,\nYours sincerely,`,
-      'U.O. Note': `The file/proposal on the subject noted above is referred for perusal, factual verification, and concurrence of the concerned branch before placing before the competent authority.\n\nEarly return of the note is requested.`,
+      'Letter': `1. I am directed to invite your attention to the subject cited above and request immediate necessary action in this regard.\n\n2. In view of the above, you are requested to submit the compliance report along with supporting details to this office through DakMitra at the earliest.`,
+      'Office Memorandum': `1. The undersigned is directed to state that all concerned officials are requested to review the matter regarding "${subj}" and submit concise comments to this office within the stipulated timeline.\n\n2. All heads of branches/interventions shall ensure strict adherence.`,
+      'Office Order': `1. Consequent upon administrative requirements, it is hereby ordered that the work relating to "${subj}" shall be coordinated by the concerned officer/assistant with immediate effect.\n\n2. These orders shall come into force immediately.`,
+      'D.O. Letter': `1. I am writing personally regarding "${subj}". Your prompt intervention will help the district office compile verified records on time.\n\n2. I shall be grateful if the required report is shared by return via DakMitra.`,
+      'U.O. Note': `1. The file/proposal on the subject noted above is referred for perusal, factual verification, and concurrence of the concerned branch before placing before the competent authority.\n\n2. Early return of the note is requested.`,
       'Endorsement': `Copy forwarded to the under-mentioned offices for information and necessary action with reference to "${subj}":\n\n1. All BPOs & BEEOs, District Chamba (H.P.)\n2. Concerned Intervention Coordinator, DIET Saru.`
     };
     return map[fmt] || map.Letter;
@@ -1526,7 +1581,11 @@
           </div>
           <div class="field" style="margin-bottom:10px">
             <label for="dfSubj">Subject${hasAnyRef ? ' <span class="tiny muted">(optional — AI can fill from reference)</span>' : ''}</label>
-            <input id="dfSubj" value="${esc(df.subject)}" placeholder="e.g. Submission of monthly school monitoring reports">
+            <input id="dfSubj" value="${esc(df.subject)}" placeholder="e.g. Nomination of Teachers for One-day Training">
+          </div>
+          <div class="field" style="margin-bottom:10px">
+            <label for="dfRef">Ref.: <span class="tiny muted">(optional — auto-filled from selected letter)</span></label>
+            <input id="dfRef" value="${esc(df.refContext)}" placeholder="e.g. Letter No. HPSES(HQ)-... dated 22-12-2026">
           </div>
           <div class="field" style="margin-bottom:10px">
             <label for="dfInt">Intervention</label>
@@ -1549,7 +1608,11 @@
           <button type="button" class="btn btn-secondary btn-sm" id="genDraftBtn" style="margin-bottom:12px">✦ Generate ${hasAnyRef ? ('AI ' + esc(df.format) + ' reply') : (esc(df.format) + ' draft')}</button>
           <div class="field" style="margin-bottom:10px">
             <label for="dfBody">Editable body (human review)</label>
-            <textarea id="dfBody" style="min-height:165px">${esc(df.bodyText || sampleDraftText(df.format, df.subject || 'Subject line', df.addresseeText))}</textarea>
+            <textarea id="dfBody" style="min-height:165px">${esc(df.bodyText || sampleDraftText(df.format, df.subject || 'Subject line'))}</textarea>
+          </div>
+          <div class="field" style="margin-bottom:10px">
+            <label for="dfEncl">Encl.-1: <span class="tiny muted">(optional enclosure note)</span></label>
+            <input id="dfEncl" value="${esc(df.enclosures)}" placeholder="e.g. Copy of the letter No. HPSES(HQ)-...">
           </div>
           <div class="field">
             <div class="field-head">
@@ -1567,26 +1630,48 @@
           <div class="letterhead-paper" style="--lh-primary:${esc(off.PrimaryColor)};--lh-accent:${esc(off.AccentColor)}">
             <div class="lh-header">
               ${off.LogoUrl ? `<img class="lh-logo" src="${esc(off.LogoUrl)}" alt="${esc(off.ShortName)} logo">` : ''}
-              <div>
+              <div class="lh-head-text">
                 <p class="lh-title">${esc(off.LetterheadTitle)}</p>
-                <p class="lh-sub">${esc(off.LetterheadSubtitle)}</p>
-                <p class="lh-sub">${esc(off.Address)}</p>
+                ${off.LetterheadSubtitle ? `<p class="lh-sub">${esc(off.LetterheadSubtitle)}</p>` : ''}
+                ${off.Address ? `<p class="lh-sub" style="font-weight:500">${esc(off.Address)}</p>` : ''}
+                ${(off.Email || off.Phone) ? `<p class="lh-contact">${off.Email ? `<span class="lh-contact-item">✉ ${esc(off.Email)}</span>` : ''}${off.Phone ? `<span class="lh-contact-item">☎ ${esc(off.Phone)}</span>` : ''}</p>` : ''}
               </div>
             </div>
             <div class="lh-accent-bar"></div>
             <div class="lh-meta">
-              <span>No.: ${esc(off.Code)}/${new Date().getFullYear()}/____</span>
-              <span>Date: ${esc(fmtDate(todayIso()))}</span>
+              <span>No. ${esc(off.Code)}-__________</span>
+              <span>Date: ${esc(fmtDateNumeric(todayIso()))}</span>
             </div>
-            <div class="lh-format">${esc(df.format)}</div>
-            <div class="small"><strong>Subject:</strong> <span id="pvSubj">${esc(df.subject || '(Enter subject)')}</span></div>
-            <div class="lh-body" id="pvBody">${esc(stripDuplicateSubjectLine(df.bodyText || sampleDraftText(df.format, df.subject || 'Subject line', df.addresseeText)))}</div>
+            ${df.format !== 'Letter' ? `<div class="lh-format">${esc(df.format)}</div>` : ''}
+            ${(df.format === 'Letter' || df.format === 'D.O. Letter' || df.addresseeText.trim()) ? `
+              <div class="lh-to" id="pvToWrap"${df.addresseeText.trim() ? '' : ' hidden'}>
+                <div>To,</div>
+                <div class="lh-to-lines" id="pvTo">${esc(df.addresseeText)}</div>
+              </div>
+            ` : ''}
+            <div class="lh-pair lh-pair-subj">
+              <span class="lh-pair-label">Subject:</span>
+              <span class="lh-pair-val" id="pvSubj">${esc(df.subject || '(Enter subject)')}</span>
+            </div>
+            <div class="lh-pair" id="pvRefWrap"${df.refContext.trim() ? '' : ' hidden'}>
+              <span class="lh-pair-label">Ref.:</span>
+              <span class="lh-pair-val" id="pvRef">${esc(df.refContext)}</span>
+            </div>
+            ${(df.format === 'Letter' || df.format === 'D.O. Letter') ? `<div class="lh-salut">${df.format === 'D.O. Letter' ? 'Dear Shri/Smt.,' : 'Sir/Madam,'}</div>` : ''}
+            <div class="lh-body" id="pvBody">${formatLetterBodyHtml(df.bodyText || sampleDraftText(df.format, df.subject || 'Subject line'), df.format)}</div>
             <div class="lh-sig">
-              <strong>${esc(df.signatoryName || 'Authorized Signatory')}</strong><br>
-              ${esc(df.signatoryDesignation || off.ShortName)}<br>
-              ${esc(off.ShortName)}
+              ${(df.format === 'Letter' || df.format === 'D.O. Letter') ? `<p class="lh-sig-closing">${df.format === 'D.O. Letter' ? 'Yours sincerely,' : 'Yours faithfully,'}</p>` : '<p class="lh-sig-closing">&nbsp;</p>'}
+              <p class="lh-sig-block">
+                ${(df.signatoryName && df.signatoryName !== 'System Administrator') ? `<strong>${esc(df.signatoryName)}</strong><br>` : ''}
+                ${esc(df.signatoryDesignation || off.ShortName)}<br>
+                ${esc(off.Address || off.ShortName)}
+              </p>
             </div>
-            <div class="lh-copy" id="pvCopyWrap"${df.copyToText ? '' : ' hidden'}><strong>Copy to:</strong>\n<span id="pvCopy">${esc(df.copyToText)}</span></div>
+            <div class="lh-pair lh-encl" id="pvEnclWrap"${df.enclosures.trim() ? '' : ' hidden'}>
+              <span class="lh-pair-label">Encl.-1:</span>
+              <span class="lh-pair-val" id="pvEncl">${esc(df.enclosures)}</span>
+            </div>
+            <div class="lh-copy" id="pvCopyWrap"${df.copyToText.trim() ? '' : ' hidden'}><strong>Copy to:</strong>\n<span id="pvCopy">${esc(df.copyToText)}</span></div>
           </div>
         </section>
       </div>
@@ -1683,17 +1768,25 @@
 
     const syncPreview = () => {
       df.subject = $('dfSubj').value;
+      df.refContext = $('dfRef').value;
       df.interventionId = $('dfInt').value;
       df.addresseeText = $('dfAddr').value;
       df.keyPoints = $('dfPoints').value;
       df.bodyText = $('dfBody').value;
+      df.enclosures = $('dfEncl').value;
       df.copyToText = $('dfCopy').value;
       $('pvSubj').textContent = df.subject || '(Enter subject)';
-      $('pvBody').textContent = stripDuplicateSubjectLine(df.bodyText);
+      if ($('pvRef')) $('pvRef').textContent = df.refContext;
+      if ($('pvRefWrap')) $('pvRefWrap').hidden = !df.refContext.trim();
+      if ($('pvTo')) $('pvTo').textContent = df.addresseeText;
+      if ($('pvToWrap')) $('pvToWrap').hidden = !df.addresseeText.trim();
+      $('pvBody').innerHTML = formatLetterBodyHtml(df.bodyText || sampleDraftText(df.format, df.subject || 'Subject line'), df.format);
+      if ($('pvEncl')) $('pvEncl').textContent = df.enclosures;
+      if ($('pvEnclWrap')) $('pvEnclWrap').hidden = !df.enclosures.trim();
       if ($('pvCopy')) $('pvCopy').textContent = df.copyToText;
       if ($('pvCopyWrap')) $('pvCopyWrap').hidden = !df.copyToText.trim();
     };
-    ['dfSubj', 'dfInt', 'dfAddr', 'dfPoints', 'dfBody', 'dfCopy'].forEach((id) => $(id).addEventListener('input', syncPreview));
+    ['dfSubj', 'dfRef', 'dfInt', 'dfAddr', 'dfPoints', 'dfBody', 'dfEncl', 'dfCopy'].forEach((id) => $(id).addEventListener('input', syncPreview));
 
     $('genDraftBtn').addEventListener('click', () => withBusy($('genDraftBtn'), async () => {
       try {
@@ -1706,13 +1799,11 @@
               ? ('Reply to: ' + selectedItem.subject)
               : (df.refFile ? ('Reply to: ' + df.refFile.name.replace(/\.[^.]+$/, '')) : 'Official Reply');
           }
-          const refNote = [
-            selectedItem ? `Reference: ${buildRefContextString(selectedItem)}` : '',
-            df.refFile ? `Uploaded reference: ${df.refFile.name}` : ''
-          ].filter(Boolean).join('\n');
-          df.bodyText = (refNote ? `${refNote}\n\n` : '') +
-            sampleDraftText(df.format, df.subject, df.addresseeText) +
-            (df.keyPoints ? `\n\nKey Points:\n- ${df.keyPoints}` : '') +
+          if (selectedItem && !df.refContext.trim()) {
+            df.refContext = buildRefContextString(selectedItem);
+          }
+          df.bodyText = sampleDraftText(df.format, df.subject) +
+            (df.keyPoints ? `\n\n3. ${df.keyPoints}` : '') +
             (selectedItem && selectedItem.excerpt ? `\n\n[Demo context read from letter: "${selectedItem.excerpt}"]` : '');
           df.draftId = 'dft-' + Date.now();
           df.status = 'Pending Approval';
@@ -1729,6 +1820,7 @@
             linkedInwardId: df.linkedInwardId,
             linkedDispatchId: df.linkedDispatchId,
             refContext: df.refContext,
+            enclosures: df.enclosures,
             refFile: df.refFile ? {
               name: df.refFile.name,
               mimeType: df.refFile.mimeType,
@@ -1740,7 +1832,7 @@
           df.addresseeText = saved.AddresseeText || df.addresseeText;
           df.interventionId = saved.InterventionId || df.interventionId;
           df.refContext = saved.RefContext || df.refContext;
-          df.bodyText = stripDuplicateSubjectLine(saved.BodyText);
+          df.bodyText = normalizeLetterBody(saved.BodyText, df.format);
           df.status = saved.Status;
         }
         renderDraft();
@@ -1774,6 +1866,7 @@
               linkedInwardId: df.linkedInwardId,
               linkedDispatchId: df.linkedDispatchId,
               refContext: df.refContext,
+              enclosures: df.enclosures,
               refFile: df.refFile ? {
                 name: df.refFile.name,
                 mimeType: df.refFile.mimeType,
@@ -1784,7 +1877,8 @@
           }
           const approved = await apiCall('draft.approve', {
             draftId: id, subject: df.subject, addresseeText: df.addresseeText,
-            copyToText: df.copyToText, bodyText: df.bodyText,
+            copyToText: df.copyToText, bodyText: normalizeLetterBody(df.bodyText, df.format),
+            refContext: df.refContext, enclosures: df.enclosures,
             signatoryName: df.signatoryName, signatoryDesignation: df.signatoryDesignation
           });
           df.draftId = approved.DraftId;
