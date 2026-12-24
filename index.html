@@ -13,10 +13,10 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;700&family=Noto+Sans+Devanagari:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap">
-  <link rel="stylesheet" href="styles.css?v=6">
-  <script src="site-config.js?v=6" defer></script>
-  <script src="demo-data.js?v=6" defer></script>
-  <script src="app.js?v=6" defer></script>
+  <link rel="stylesheet" href="styles.css?v=7">
+  <script src="site-config.js?v=7" defer></script>
+  <script src="demo-data.js?v=7" defer></script>
+  <script src="app.js?v=7" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#mainContent">Skip to content</a>
@@ -81,6 +81,33 @@
       </div>
       <div id="drawerBody"></div>
     </aside>
+  </div>
+
+  <!-- Recipient Picker Popup Modal (Addressee / Copy to) -->
+  <div class="backdrop" id="rcpModal" role="dialog" aria-modal="true" aria-labelledby="rcpModalTitle" hidden>
+    <div class="modal rcp-modal">
+      <div class="panel-head" style="margin:0">
+        <h2 id="rcpModalTitle" style="margin:0">Select Recipients</h2>
+        <button type="button" class="btn btn-ghost btn-sm" id="closeRcpBtn" aria-label="Close recipient picker">✕</button>
+      </div>
+      <input type="search" id="rcpSearchInput" placeholder="Search BPO, BEEO, District HQ, or saved recipients…" aria-label="Search recipients">
+      <div class="rcp-groups" id="rcpQuickGroups"></div>
+      <div class="rcp-scroll" id="rcpListBody"></div>
+      <div class="rcp-add-row">
+        <input type="text" id="rcpNewInput" placeholder="Add new recipient (saved to DispatchRecipients)">
+        <button type="button" class="btn btn-secondary btn-sm" id="rcpAddNewBtn">+ Add</button>
+      </div>
+      <div class="rcp-footer">
+        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+          <span class="tiny muted" id="rcpCountText">0 selected</span>
+          <label class="ref-toggle"><input type="checkbox" id="rcpNumberedChk"> Numbered list (1. 2. 3.)</label>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px">
+          <button type="button" class="btn btn-ghost btn-sm" id="rcpClearBtn">Clear</button>
+          <button type="button" class="btn btn-seal btn-sm" id="rcpApplyBtn">Apply</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>

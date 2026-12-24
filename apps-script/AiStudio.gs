@@ -371,6 +371,7 @@ function generateAiDraft_(ctx, payload) {
     UpdatedAt: nowIso_()
   });
   logAudit_(ctx.email, ctx.officeId, 'DRAFT_CREATE_AI', 'Drafts', saved.DraftId, format + ': ' + subject + (ref.refSummary ? ' [Ref: ' + ref.refSummary + ']' : ''));
+  try { syncDraftRecipientsToDirectory_(ctx, addresseeText, normalizeText_(payload.copyToText)); } catch (e) { /* non-blocking */ }
   return saved;
 }
 
@@ -419,6 +420,7 @@ function approveDraft_(ctx, payload) {
       UpdatedAt: nowIso_()
     });
     logAudit_(ctx.email, ctx.officeId, 'DRAFT_APPROVED', 'Drafts', draft.DraftId, updated.Format);
+    try { syncDraftRecipientsToDirectory_(ctx, updated.AddresseeText, updated.CopyToText); } catch (e) { /* non-blocking */ }
     return finalDraft;
   });
 }

@@ -78,7 +78,8 @@ function doPost(e) {
       'draft.approve': function () { return approveDraft_(ctx, payload); },
       'office.saveLetterhead': function () { return saveOfficeLetterhead_(ctx, payload); },
       'intervention.save': function () { return saveIntervention_(ctx, payload); },
-      'people.addMembership': function () { return addPersonMembership_(ctx, payload); }
+      'people.addMembership': function () { return addPersonMembership_(ctx, payload); },
+      'recipients.save': function () { return saveRecipientsApi_(ctx, payload); }
     };
 
     if (!Object.prototype.hasOwnProperty.call(routes, action)) {

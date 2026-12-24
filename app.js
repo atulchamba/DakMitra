@@ -282,7 +282,8 @@
       outward: boot.outward || [],
       incomingDispatches: boot.incomingDispatches || [],
       verbal: boot.verbal || [],
-      drafts: boot.drafts || []
+      drafts: boot.drafts || [],
+      recipientDirectory: boot.recipientDirectory || []
     };
   }
 
@@ -1209,6 +1210,174 @@
     return parts.join(' | ');
   }
 
+  const RCP_GROUP_LABELS = {
+    ALL_BPO: 'All Block Project Officers (BPOs), District Chamba (H.P.)',
+    ALL_BEEO: 'All Block Elementary Education Officers (BEEOs), District Chamba (H.P.)'
+  };
+
+  const rcpPicker = {
+    target: 'to', // 'to' | 'copy'
+    selected: new Set(),
+    query: '',
+    numbered: true
+  };
+
+  function cleanRecipientLine(raw) {
+    let s = String(raw || '').replace(/\s+/g, ' ').trim();
+    s = s.replace(/^\d+\s*[.)]\s*/, '').replace(/^[-•*]\s+/, '').trim();
+    s = s.replace(/[;,]+$/, '').trim();
+    return (s.length >= 2 && s.length <= 180) ? s : '';
+  }
+
+  function parseRecipientLines(text) {
+    return String(text || '')
+      .split(/\r?\n/)
+      .map(cleanRecipientLine)
+      .filter((s) => !!s && !/^(to|copy to|endorsement|from):?$/i.test(s));
+  }
+
+  function getSavedRecipientDirectory() {
+    const seen = new Map();
+    const addEntry = (rawName, officeId, isCopyTo, source) => {
+      const clean = cleanRecipientLine(rawName);
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) return;
+      seen.set(key, { name: clean, officeId: officeId || '', isCopyTo: !!isCopyTo, source: source || 'saved' });
+    };
+    (state.data.recipientDirectory || []).forEach((r) => addEntry(r.name || r.RecipientName, r.officeId || r.RecipientOfficeId, r.isCopyTo, r.source || 'saved'));
+    // Also pull from loaded outward recipients so newly dispatched entries appear immediately
+    (state.data.outward || []).forEach((o) => {
+      (o.recipients || []).forEach((r) => addEntry(r.RecipientName, r.RecipientOfficeId, r.IsCopyTo, 'dispatch'));
+    });
+    if (IS_DEMO) {
+      addEntry('Deputy Director Elementary Education, Chamba', '', true, 'saved');
+      addEntry('Principal, DIET Saru', '', true, 'saved');
+      addEntry('State Project Director, Samagra Shiksha Shimla', '', false, 'saved');
+    }
+    return Array.from(seen.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  function getAllRecipientBuckets() {
+    const offices = state.data.offices || [];
+    const bpos = offices.filter((o) => o.OfficeType === 'BPO').map((o) => o.ShortName || o.OfficeName).sort((a, b) => a.localeCompare(b));
+    const beeos = offices.filter((o) => o.OfficeType === 'BEEO').map((o) => o.ShortName || o.OfficeName).sort((a, b) => a.localeCompare(b));
+    const hq = offices.filter((o) => o.OfficeType === 'District' || o.OfficeType === 'DIET').map((o) => o.ShortName || o.OfficeName);
+    const builtInKeys = new Set(
+      [RCP_GROUP_LABELS.ALL_BPO, RCP_GROUP_LABELS.ALL_BEEO]
+        .concat(bpos, beeos, hq)
+        .map((n) => n.toLowerCase())
+    );
+    const saved = getSavedRecipientDirectory().filter((item) => !builtInKeys.has(item.name.toLowerCase()));
+    return { bpos, beeos, hq, saved };
+  }
+
+  function formatSelectedRecipients(list, useNumbers) {
+    if (!list.length) return '';
+    if (list.length === 1 || !useNumbers) return list.join('\n');
+    return list.map((name, idx) => `${idx + 1}. ${name}`).join('\n');
+  }
+
+  async function saveRecipientsToDirectory(rawNames, isCopyTo) {
+    const cleaned = Array.from(new Set(
+      (rawNames || []).map(cleanRecipientLine).filter(Boolean)
+    ));
+    if (!cleaned.length) throw new Error('Enter at least one recipient name to save.');
+    if (IS_DEMO) {
+      if (!Array.isArray(state.data.recipientDirectory)) state.data.recipientDirectory = [];
+      const seen = new Set(getSavedRecipientDirectory().map((x) => x.name.toLowerCase()));
+      const added = [];
+      cleaned.forEach((name) => {
+        const key = name.toLowerCase();
+        if (seen.has(key)) return;
+        seen.add(key);
+        state.data.recipientDirectory.push({ name, officeId: '', isCopyTo: !!isCopyTo, source: 'saved' });
+        added.push(name);
+      });
+      persistDemo();
+      return added;
+    }
+    const res = await apiCall('recipients.save', { names: cleaned, isCopyTo: !!isCopyTo });
+    if (res && Array.isArray(res.directory)) {
+      state.data.recipientDirectory = res.directory;
+    }
+    return (res && res.added) || [];
+  }
+
+  function renderRecipientPicker() {
+    const buckets = getAllRecipientBuckets();
+    const q = rcpPicker.query.trim().toLowerCase();
+    const match = (s) => !q || String(s).toLowerCase().includes(q);
+    const hasAllBpo = rcpPicker.selected.has(RCP_GROUP_LABELS.ALL_BPO);
+    const hasAllBeeo = rcpPicker.selected.has(RCP_GROUP_LABELS.ALL_BEEO);
+    const allHqOn = buckets.hq.length > 0 && buckets.hq.every((n) => rcpPicker.selected.has(n));
+
+    $('rcpModalTitle').textContent = rcpPicker.target === 'copy'
+      ? 'Select Copy to Recipients (Endorsement)'
+      : 'Select Addressee (To) Recipients';
+    $('rcpNumberedChk').checked = rcpPicker.numbered;
+
+    $('rcpQuickGroups').innerHTML = `
+      <button type="button" class="chip${hasAllBpo ? ' active' : ''}" data-rcp-grp="ALL_BPO">All BPOs</button>
+      <button type="button" class="chip${hasAllBeeo ? ' active' : ''}" data-rcp-grp="ALL_BEEO">All BEEOs</button>
+      <button type="button" class="chip${(hasAllBpo && hasAllBeeo) ? ' active' : ''}" data-rcp-grp="BOTH">All BPOs &amp; BEEOs</button>
+      ${buckets.hq.length ? `<button type="button" class="chip${allHqOn ? ' active' : ''}" data-rcp-grp="HQ">District HQ (DPO &amp; DIET)</button>` : ''}
+    `;
+
+    const renderSection = (title, items) => {
+      const visible = items.filter(match);
+      if (!visible.length) return '';
+      return `
+        <div class="rcp-section">
+          <div class="rcp-section-title">${esc(title)} (${visible.length})</div>
+          <div class="rcp-grid">
+            ${visible.map((name) => `
+              <label class="rcp-item">
+                <input type="checkbox" data-rcp-name="${esc(name)}"${rcpPicker.selected.has(name) ? ' checked' : ''}>
+                <span>${esc(name)}</span>
+              </label>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    };
+
+    const customSelected = Array.from(rcpPicker.selected).filter((n) => {
+      const all = [RCP_GROUP_LABELS.ALL_BPO, RCP_GROUP_LABELS.ALL_BEEO]
+        .concat(buckets.bpos, buckets.beeos, buckets.hq, buckets.saved.map((x) => x.name));
+      return !all.includes(n);
+    });
+
+    const html = [
+      renderSection('Quick Groups', [RCP_GROUP_LABELS.ALL_BPO, RCP_GROUP_LABELS.ALL_BEEO]),
+      renderSection('Saved & Past Recipients (DispatchRecipients)', buckets.saved.map((x) => x.name).concat(customSelected)),
+      renderSection('District HQ Offices', buckets.hq),
+      renderSection('BPO Offices (15 Blocks)', buckets.bpos),
+      renderSection('BEEO Offices (15 Blocks)', buckets.beeos)
+    ].filter(Boolean).join('');
+
+    const listEl = $('rcpListBody');
+    const prevScroll = listEl ? listEl.scrollTop : 0;
+    listEl.innerHTML = html || '<p class="small muted" style="margin:10px 0">No matching recipients. Add a new recipient below.</p>';
+    listEl.scrollTop = prevScroll;
+    $('rcpCountText').textContent = `${rcpPicker.selected.size} selected`;
+    $('rcpApplyBtn').textContent = rcpPicker.target === 'copy' ? 'Apply to Copy to' : 'Apply to Addressee (To)';
+  }
+
+  function openRecipientPicker(target) {
+    rcpPicker.target = target === 'copy' ? 'copy' : 'to';
+    rcpPicker.query = '';
+    const currentText = rcpPicker.target === 'copy' ? state.draftForm.copyToText : state.draftForm.addresseeText;
+    const existingLines = parseRecipientLines(currentText);
+    rcpPicker.selected = new Set(existingLines);
+    rcpPicker.numbered = rcpPicker.target === 'copy' || existingLines.length > 1;
+    $('rcpSearchInput').value = '';
+    $('rcpNewInput').value = '';
+    renderRecipientPicker();
+    $('rcpModal').hidden = false;
+    $('rcpSearchInput').focus();
+  }
+
   function renderDraft() {
     const off = activeOffice();
     const df = state.draftForm;
@@ -1296,8 +1465,14 @@
             <select id="dfInt"><option value="">General</option>${officeInts().map((i) => `<option value="${esc(i.InterventionId)}"${df.interventionId === i.InterventionId ? ' selected' : ''}>${esc(i.Name)}</option>`).join('')}</select>
           </div>
           <div class="field" style="margin-bottom:10px">
-            <label for="dfAddr">Addressee (To)</label>
-            <textarea id="dfAddr" style="min-height:58px">${esc(df.addresseeText)}</textarea>
+            <div class="field-head">
+              <label for="dfAddr">Addressee (To)</label>
+              <div class="field-head-actions">
+                <button type="button" class="btn btn-secondary btn-xs" id="pickToBtn">☰ Select recipients</button>
+                <button type="button" class="btn btn-ghost btn-xs" id="saveToBtn" title="Save new lines in this box to DispatchRecipients">+ Save new</button>
+              </div>
+            </div>
+            <textarea id="dfAddr" style="min-height:66px">${esc(df.addresseeText)}</textarea>
           </div>
           <div class="field" style="margin-bottom:10px">
             <label for="dfPoints">Instructions / key points for AI ${hasAnyRef ? 'reply' : 'draft'}</label>
@@ -1309,8 +1484,14 @@
             <textarea id="dfBody" style="min-height:165px">${esc(df.bodyText || sampleDraftText(df.format, df.subject || 'Subject line', df.addresseeText))}</textarea>
           </div>
           <div class="field">
-            <label for="dfCopy">Copy to (Endorsement / Distribution)</label>
-            <textarea id="dfCopy" style="min-height:54px">${esc(df.copyToText)}</textarea>
+            <div class="field-head">
+              <label for="dfCopy">Copy to (Endorsement / Distribution)</label>
+              <div class="field-head-actions">
+                <button type="button" class="btn btn-secondary btn-xs" id="pickCopyBtn">☰ Select recipients</button>
+                <button type="button" class="btn btn-ghost btn-xs" id="saveCopyBtn" title="Save new lines in this box to DispatchRecipients">+ Save new</button>
+              </div>
+            </div>
+            <textarea id="dfCopy" style="min-height:62px">${esc(df.copyToText)}</textarea>
           </div>
         </section>
 
@@ -1337,7 +1518,7 @@
               ${esc(df.signatoryDesignation || off.ShortName)}<br>
               ${esc(off.ShortName)}
             </div>
-            ${df.copyToText ? `<div class="lh-copy"><strong>Copy to:</strong>\n${esc(df.copyToText)}</div>` : ''}
+            <div class="lh-copy" id="pvCopyWrap"${df.copyToText ? '' : ' hidden'}><strong>Copy to:</strong>\n<span id="pvCopy">${esc(df.copyToText)}</span></div>
           </div>
         </section>
       </div>
@@ -1417,6 +1598,21 @@
       df.bodyText = sampleDraftText(df.format, df.subject || 'Subject line', df.addresseeText);
       renderDraft();
     });
+    $('pickToBtn').addEventListener('click', () => openRecipientPicker('to'));
+    $('pickCopyBtn').addEventListener('click', () => openRecipientPicker('copy'));
+    $('saveToBtn').addEventListener('click', () => withBusy($('saveToBtn'), async () => {
+      try {
+        const added = await saveRecipientsToDirectory(parseRecipientLines($('dfAddr').value), false);
+        toast(added.length ? `Saved ${added.length} new recipient(s) to DispatchRecipients.` : 'All listed recipients are already saved.');
+      } catch (err) { toast(err.message); }
+    }));
+    $('saveCopyBtn').addEventListener('click', () => withBusy($('saveCopyBtn'), async () => {
+      try {
+        const added = await saveRecipientsToDirectory(parseRecipientLines($('dfCopy').value), true);
+        toast(added.length ? `Saved ${added.length} new Copy-to recipient(s) to DispatchRecipients.` : 'All listed recipients are already saved.');
+      } catch (err) { toast(err.message); }
+    }));
+
     const syncPreview = () => {
       df.subject = $('dfSubj').value;
       df.interventionId = $('dfInt').value;
@@ -1426,6 +1622,8 @@
       df.copyToText = $('dfCopy').value;
       $('pvSubj').textContent = df.subject || '(Enter subject)';
       $('pvBody').textContent = df.bodyText;
+      if ($('pvCopy')) $('pvCopy').textContent = df.copyToText;
+      if ($('pvCopyWrap')) $('pvCopyWrap').hidden = !df.copyToText.trim();
     };
     ['dfSubj', 'dfInt', 'dfAddr', 'dfPoints', 'dfBody', 'dfCopy'].forEach((id) => $(id).addEventListener('input', syncPreview));
 
@@ -2141,7 +2339,7 @@
   });
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { $('authModal').hidden = true; $('drawerBackdrop').hidden = true; }
+    if (e.key === 'Escape') { $('authModal').hidden = true; $('drawerBackdrop').hidden = true; $('rcpModal').hidden = true; }
     if (e.key === '/' && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') {
       const searchBox = $('pubQ') || $('arcQ');
       if (searchBox) { e.preventDefault(); searchBox.focus(); }
@@ -2151,7 +2349,7 @@
   document.addEventListener('DOMContentLoaded', async () => {
     state.data = IS_DEMO
       ? loadDemoState()
-      : { offices: [], officeStaff: [], people: [], interventions: [], categories: [], inward: [], outward: [], incomingDispatches: [], verbal: [], drafts: [] };
+      : { offices: [], officeStaff: [], people: [], interventions: [], categories: [], inward: [], outward: [], incomingDispatches: [], verbal: [], drafts: [], recipientDirectory: [] };
     $('authBtn').addEventListener('click', async () => {
       if (state.user) {
         if (!IS_DEMO && state.session) { try { await apiCall('auth.signOut', {}); } catch (e) { /* ignore */ } }
@@ -2168,6 +2366,74 @@
     $('googleDemoBtn').addEventListener('click', handleDemoGoogleSignIn);
     $('closeDrawerBtn').addEventListener('click', () => { $('drawerBackdrop').hidden = true; });
     $('drawerBackdrop').addEventListener('click', (e) => { if (e.target === $('drawerBackdrop')) $('drawerBackdrop').hidden = true; });
+
+    $('closeRcpBtn').addEventListener('click', () => { $('rcpModal').hidden = true; });
+    $('rcpModal').addEventListener('click', (e) => { if (e.target === $('rcpModal')) $('rcpModal').hidden = true; });
+    $('rcpSearchInput').addEventListener('input', (e) => {
+      rcpPicker.query = e.target.value;
+      renderRecipientPicker();
+    });
+    $('rcpNumberedChk').addEventListener('change', (e) => { rcpPicker.numbered = e.target.checked; });
+    $('rcpQuickGroups').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-rcp-grp]');
+      if (!btn) return;
+      const grp = btn.dataset.rcpGrp;
+      const buckets = getAllRecipientBuckets();
+      if (grp === 'ALL_BPO') {
+        if (rcpPicker.selected.has(RCP_GROUP_LABELS.ALL_BPO)) rcpPicker.selected.delete(RCP_GROUP_LABELS.ALL_BPO);
+        else { rcpPicker.selected.add(RCP_GROUP_LABELS.ALL_BPO); buckets.bpos.forEach((n) => rcpPicker.selected.delete(n)); }
+      } else if (grp === 'ALL_BEEO') {
+        if (rcpPicker.selected.has(RCP_GROUP_LABELS.ALL_BEEO)) rcpPicker.selected.delete(RCP_GROUP_LABELS.ALL_BEEO);
+        else { rcpPicker.selected.add(RCP_GROUP_LABELS.ALL_BEEO); buckets.beeos.forEach((n) => rcpPicker.selected.delete(n)); }
+      } else if (grp === 'BOTH') {
+        const bothOn = rcpPicker.selected.has(RCP_GROUP_LABELS.ALL_BPO) && rcpPicker.selected.has(RCP_GROUP_LABELS.ALL_BEEO);
+        if (bothOn) {
+          rcpPicker.selected.delete(RCP_GROUP_LABELS.ALL_BPO);
+          rcpPicker.selected.delete(RCP_GROUP_LABELS.ALL_BEEO);
+        } else {
+          rcpPicker.selected.add(RCP_GROUP_LABELS.ALL_BPO);
+          rcpPicker.selected.add(RCP_GROUP_LABELS.ALL_BEEO);
+          buckets.bpos.concat(buckets.beeos).forEach((n) => rcpPicker.selected.delete(n));
+        }
+      } else if (grp === 'HQ') {
+        const allOn = buckets.hq.every((n) => rcpPicker.selected.has(n));
+        buckets.hq.forEach((n) => { if (allOn) rcpPicker.selected.delete(n); else rcpPicker.selected.add(n); });
+      }
+      renderRecipientPicker();
+    });
+    $('rcpListBody').addEventListener('change', (e) => {
+      const chk = e.target.closest('input[data-rcp-name]');
+      if (!chk) return;
+      const name = chk.dataset.rcpName;
+      if (chk.checked) rcpPicker.selected.add(name);
+      else rcpPicker.selected.delete(name);
+      $('rcpCountText').textContent = `${rcpPicker.selected.size} selected`;
+      renderRecipientPicker();
+    });
+    const addNewRecipientFromModal = () => withBusy($('rcpAddNewBtn'), async () => {
+      const raw = $('rcpNewInput').value.trim();
+      const clean = cleanRecipientLine(raw);
+      if (!clean) { toast('Enter a valid recipient name.'); return; }
+      try {
+        await saveRecipientsToDirectory([clean], rcpPicker.target === 'copy');
+        rcpPicker.selected.add(clean);
+        $('rcpNewInput').value = '';
+        renderRecipientPicker();
+        toast(`Saved "${clean}" to DispatchRecipients.`);
+      } catch (err) { toast(err.message); }
+    });
+    $('rcpAddNewBtn').addEventListener('click', addNewRecipientFromModal);
+    $('rcpNewInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addNewRecipientFromModal(); } });
+    $('rcpClearBtn').addEventListener('click', () => { rcpPicker.selected.clear(); renderRecipientPicker(); });
+    $('rcpApplyBtn').addEventListener('click', () => {
+      const ordered = Array.from(rcpPicker.selected);
+      const formatted = formatSelectedRecipients(ordered, rcpPicker.numbered);
+      if (rcpPicker.target === 'copy') state.draftForm.copyToText = formatted;
+      else state.draftForm.addresseeText = formatted;
+      $('rcpModal').hidden = true;
+      renderDraft();
+      toast(`Updated ${rcpPicker.target === 'copy' ? 'Copy to' : 'Addressee (To)'} (${ordered.length}).`);
+    });
 
     $('officeSwitcher').addEventListener('change', async (e) => {
       const targetId = e.target.value;

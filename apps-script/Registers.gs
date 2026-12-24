@@ -115,6 +115,7 @@ function getWorkspaceBootstrap_(ctx) {
       return Object.assign({}, v, { overdue: isOverdue_(v.DueDate, v.Status, ['Done', 'Converted']) });
     }).sort(byCreatedDesc_),
     drafts: drafts.sort(byCreatedDesc_),
+    recipientDirectory: buildRecipientDirectory_(allRecipients),
     enums: ENUMS
   };
 }
@@ -408,10 +409,121 @@ function saveOutwardDispatch_(ctx, payload) {
   });
 }
 
+function cleanRecipientEntry_(raw) {
+  let s = String(raw || '').replace(/\s+/g, ' ').trim();
+  s = s.replace(/^\d+\s*[.)]\s*/, '').replace(/^[-•*]\s+/, '').trim();
+  s = s.replace(/[;,]+$/, '').trim();
+  if (s.length < 2 || s.length > 180) return '';
+  return s;
+}
+
+function extractRecipientLines_(text) {
+  return String(text || '')
+    .split(/\r?\n/)
+    .map(cleanRecipientEntry_)
+    .filter(function (s) { return !!s && !/^(to|copy to|endorsement|from):?$/i.test(s); });
+}
+
+function buildRecipientDirectory_(allRecipients) {
+  const seen = {};
+  const list = [];
+  (allRecipients || []).forEach(function (r) {
+    const clean = cleanRecipientEntry_(r.RecipientName);
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen[key]) {
+      if (toBool_(r.IsCopyTo)) seen[key].isCopyTo = true;
+      if (!seen[key].officeId && r.RecipientOfficeId) seen[key].officeId = r.RecipientOfficeId;
+      return;
+    }
+    const entry = {
+      name: clean,
+      officeId: normalizeText_(r.RecipientOfficeId),
+      isCopyTo: toBool_(r.IsCopyTo),
+      source: r.DispatchId === 'DIRECTORY' ? 'saved' : 'dispatch'
+    };
+    seen[key] = entry;
+    list.push(entry);
+  });
+  list.sort(function (a, b) { return a.name.localeCompare(b.name); });
+  return list;
+}
+
+function saveRecipientDirectoryEntries_(ctx, names, isCopyTo) {
+  const rawList = Array.isArray(names) ? names.slice(0, 60) : [];
+  const cleaned = rawList.map(cleanRecipientEntry_).filter(Boolean);
+  if (!cleaned.length) return { added: [], directory: buildRecipientDirectory_(readRecords_('DispatchRecipients')) };
+
+  const existingRows = readRecords_('DispatchRecipients');
+  const seen = {};
+  existingRows.forEach(function (r) {
+    const key = cleanRecipientEntry_(r.RecipientName).toLowerCase();
+    if (key) seen[key] = true;
+  });
+
+  const officeByName = {};
+  readRecords_('Offices').forEach(function (o) {
+    if (o.ShortName) officeByName[o.ShortName.trim().toLowerCase()] = o.OfficeId;
+    if (o.OfficeName) officeByName[o.OfficeName.trim().toLowerCase()] = o.OfficeId;
+  });
+
+  const added = [];
+  cleaned.forEach(function (name) {
+    const key = name.toLowerCase();
+    if (seen[key]) return;
+    seen[key] = true;
+    const row = appendRecord_('DispatchRecipients', {
+      RowId: newId_('rcpdir'),
+      DispatchId: 'DIRECTORY',
+      SenderOfficeId: ctx.officeId,
+      RecipientOfficeId: officeByName[key] || '',
+      RecipientName: name,
+      IsCopyTo: isCopyTo ? 'TRUE' : 'FALSE',
+      Status: 'Saved',
+      ReceivedAt: '',
+      RepliedAt: '',
+      ReplyNote: '',
+      ReplyFileId: '',
+      ReplyFileUrl: '',
+      DecisionBy: '',
+      DecisionAt: '',
+      DecisionNote: '',
+      UpdatedAt: nowIso_()
+    });
+    added.push(row.RecipientName);
+  });
+
+  if (added.length) {
+    logAudit_(ctx.email, ctx.officeId, 'RECIPIENT_DIRECTORY_ADD', 'DispatchRecipients', ctx.officeId, 'Added: ' + added.join(', ').slice(0, 180));
+  }
+  return {
+    added: added,
+    directory: buildRecipientDirectory_(readRecords_('DispatchRecipients'))
+  };
+}
+
+function syncDraftRecipientsToDirectory_(ctx, addresseeText, copyToText) {
+  const toNames = extractRecipientLines_(addresseeText);
+  const copyNames = extractRecipientLines_(copyToText);
+  if (toNames.length) saveRecipientDirectoryEntries_(ctx, toNames, false);
+  if (copyNames.length) saveRecipientDirectoryEntries_(ctx, copyNames, true);
+}
+
+function saveRecipientsApi_(ctx, payload) {
+  return withLock_(function () {
+    const names = Array.isArray(payload.names)
+      ? payload.names
+      : extractRecipientLines_(payload.text || payload.name || '');
+    if (!names.length) throw new Error('Enter at least one recipient name to save.');
+    return saveRecipientDirectoryEntries_(ctx, names, !!payload.isCopyTo);
+  });
+}
+
 function updateRecipientStatus_(ctx, payload) {
   return withLock_(function () {
     const rec = readRecords_('DispatchRecipients').find(function (r) { return r.RowId === payload.rowId; });
     if (!rec) throw new Error('Recipient tracking row not found.');
+    if (rec.DispatchId === 'DIRECTORY') throw new Error('Directory entries cannot have a dispatch status.');
 
     const nextStatus = assertInList_(payload.status, ENUMS.RECIPIENT_STATUSES, 'status');
     const isSender = rec.SenderOfficeId === ctx.officeId;
