@@ -1304,12 +1304,44 @@
     return (res && res.added) || [];
   }
 
+  function syncRecipientGroupFlags(buckets) {
+    const allBpoOn = buckets.bpos.length > 0 && buckets.bpos.every((n) => rcpPicker.selected.has(n));
+    const allBeeoOn = buckets.beeos.length > 0 && buckets.beeos.every((n) => rcpPicker.selected.has(n));
+    if (allBpoOn) rcpPicker.selected.add(RCP_GROUP_LABELS.ALL_BPO);
+    else rcpPicker.selected.delete(RCP_GROUP_LABELS.ALL_BPO);
+    if (allBeeoOn) rcpPicker.selected.add(RCP_GROUP_LABELS.ALL_BEEO);
+    else rcpPicker.selected.delete(RCP_GROUP_LABELS.ALL_BEEO);
+  }
+
+  function buildAppliedRecipientLines(buckets) {
+    const collapseBpo = buckets.bpos.length > 0 && buckets.bpos.every((n) => rcpPicker.selected.has(n));
+    const collapseBeeo = buckets.beeos.length > 0 && buckets.beeos.every((n) => rcpPicker.selected.has(n));
+    const bpoSet = new Set(buckets.bpos);
+    const beeoSet = new Set(buckets.beeos);
+    const out = [];
+    const seen = new Set();
+    const pushUnique = (name) => {
+      if (!name || seen.has(name)) return;
+      seen.add(name);
+      out.push(name);
+    };
+    if (collapseBpo) pushUnique(RCP_GROUP_LABELS.ALL_BPO);
+    if (collapseBeeo) pushUnique(RCP_GROUP_LABELS.ALL_BEEO);
+    rcpPicker.selected.forEach((name) => {
+      if (name === RCP_GROUP_LABELS.ALL_BPO || name === RCP_GROUP_LABELS.ALL_BEEO) return;
+      if (collapseBpo && bpoSet.has(name)) return;
+      if (collapseBeeo && beeoSet.has(name)) return;
+      pushUnique(name);
+    });
+    return out;
+  }
+
   function renderRecipientPicker() {
     const buckets = getAllRecipientBuckets();
     const q = rcpPicker.query.trim().toLowerCase();
     const match = (s) => !q || String(s).toLowerCase().includes(q);
-    const hasAllBpo = rcpPicker.selected.has(RCP_GROUP_LABELS.ALL_BPO);
-    const hasAllBeeo = rcpPicker.selected.has(RCP_GROUP_LABELS.ALL_BEEO);
+    const hasAllBpo = buckets.bpos.length > 0 && buckets.bpos.every((n) => rcpPicker.selected.has(n));
+    const hasAllBeeo = buckets.beeos.length > 0 && buckets.beeos.every((n) => rcpPicker.selected.has(n));
     const allHqOn = buckets.hq.length > 0 && buckets.hq.every((n) => rcpPicker.selected.has(n));
 
     $('rcpModalTitle').textContent = rcpPicker.target === 'copy'
@@ -1350,26 +1382,41 @@
 
     const html = [
       renderSection('Quick Groups', [RCP_GROUP_LABELS.ALL_BPO, RCP_GROUP_LABELS.ALL_BEEO]),
-      renderSection('Saved & Past Recipients (DispatchRecipients)', buckets.saved.map((x) => x.name).concat(customSelected)),
       renderSection('District HQ Offices', buckets.hq),
-      renderSection('BPO Offices (15 Blocks)', buckets.bpos),
-      renderSection('BEEO Offices (15 Blocks)', buckets.beeos)
+      renderSection(`BPO Offices (${buckets.bpos.length} Blocks)`, buckets.bpos),
+      renderSection(`BEEO Offices (${buckets.beeos.length} Blocks)`, buckets.beeos),
+      renderSection('Saved & Past Recipients (DispatchRecipients)', buckets.saved.map((x) => x.name).concat(customSelected))
     ].filter(Boolean).join('');
 
     const listEl = $('rcpListBody');
     const prevScroll = listEl ? listEl.scrollTop : 0;
     listEl.innerHTML = html || '<p class="small muted" style="margin:10px 0">No matching recipients. Add a new recipient below.</p>';
     listEl.scrollTop = prevScroll;
-    $('rcpCountText').textContent = `${rcpPicker.selected.size} selected`;
+
+    const officeCount = Array.from(rcpPicker.selected).filter(
+      (n) => n !== RCP_GROUP_LABELS.ALL_BPO && n !== RCP_GROUP_LABELS.ALL_BEEO
+    ).length;
+    const appliedLines = buildAppliedRecipientLines(buckets);
+    $('rcpCountText').textContent = (hasAllBpo || hasAllBeeo)
+      ? `${appliedLines.length} line${appliedLines.length === 1 ? '' : 's'} (${officeCount} selected)`
+      : `${officeCount} selected`;
     $('rcpApplyBtn').textContent = rcpPicker.target === 'copy' ? 'Apply to Copy to' : 'Apply to Addressee (To)';
   }
 
   function openRecipientPicker(target) {
     rcpPicker.target = target === 'copy' ? 'copy' : 'to';
     rcpPicker.query = '';
+    const buckets = getAllRecipientBuckets();
     const currentText = rcpPicker.target === 'copy' ? state.draftForm.copyToText : state.draftForm.addresseeText;
     const existingLines = parseRecipientLines(currentText);
     rcpPicker.selected = new Set(existingLines);
+    if (rcpPicker.selected.has(RCP_GROUP_LABELS.ALL_BPO)) {
+      buckets.bpos.forEach((n) => rcpPicker.selected.add(n));
+    }
+    if (rcpPicker.selected.has(RCP_GROUP_LABELS.ALL_BEEO)) {
+      buckets.beeos.forEach((n) => rcpPicker.selected.add(n));
+    }
+    syncRecipientGroupFlags(buckets);
     rcpPicker.numbered = rcpPicker.target === 'copy' || existingLines.length > 1;
     $('rcpSearchInput').value = '';
     $('rcpNewInput').value = '';
@@ -2379,21 +2426,34 @@
       if (!btn) return;
       const grp = btn.dataset.rcpGrp;
       const buckets = getAllRecipientBuckets();
+      const allBpoOn = buckets.bpos.length > 0 && buckets.bpos.every((n) => rcpPicker.selected.has(n));
+      const allBeeoOn = buckets.beeos.length > 0 && buckets.beeos.every((n) => rcpPicker.selected.has(n));
       if (grp === 'ALL_BPO') {
-        if (rcpPicker.selected.has(RCP_GROUP_LABELS.ALL_BPO)) rcpPicker.selected.delete(RCP_GROUP_LABELS.ALL_BPO);
-        else { rcpPicker.selected.add(RCP_GROUP_LABELS.ALL_BPO); buckets.bpos.forEach((n) => rcpPicker.selected.delete(n)); }
+        if (allBpoOn) {
+          rcpPicker.selected.delete(RCP_GROUP_LABELS.ALL_BPO);
+          buckets.bpos.forEach((n) => rcpPicker.selected.delete(n));
+        } else {
+          rcpPicker.selected.add(RCP_GROUP_LABELS.ALL_BPO);
+          buckets.bpos.forEach((n) => rcpPicker.selected.add(n));
+        }
       } else if (grp === 'ALL_BEEO') {
-        if (rcpPicker.selected.has(RCP_GROUP_LABELS.ALL_BEEO)) rcpPicker.selected.delete(RCP_GROUP_LABELS.ALL_BEEO);
-        else { rcpPicker.selected.add(RCP_GROUP_LABELS.ALL_BEEO); buckets.beeos.forEach((n) => rcpPicker.selected.delete(n)); }
+        if (allBeeoOn) {
+          rcpPicker.selected.delete(RCP_GROUP_LABELS.ALL_BEEO);
+          buckets.beeos.forEach((n) => rcpPicker.selected.delete(n));
+        } else {
+          rcpPicker.selected.add(RCP_GROUP_LABELS.ALL_BEEO);
+          buckets.beeos.forEach((n) => rcpPicker.selected.add(n));
+        }
       } else if (grp === 'BOTH') {
-        const bothOn = rcpPicker.selected.has(RCP_GROUP_LABELS.ALL_BPO) && rcpPicker.selected.has(RCP_GROUP_LABELS.ALL_BEEO);
+        const bothOn = allBpoOn && allBeeoOn;
         if (bothOn) {
           rcpPicker.selected.delete(RCP_GROUP_LABELS.ALL_BPO);
           rcpPicker.selected.delete(RCP_GROUP_LABELS.ALL_BEEO);
+          buckets.bpos.concat(buckets.beeos).forEach((n) => rcpPicker.selected.delete(n));
         } else {
           rcpPicker.selected.add(RCP_GROUP_LABELS.ALL_BPO);
           rcpPicker.selected.add(RCP_GROUP_LABELS.ALL_BEEO);
-          buckets.bpos.concat(buckets.beeos).forEach((n) => rcpPicker.selected.delete(n));
+          buckets.bpos.concat(buckets.beeos).forEach((n) => rcpPicker.selected.add(n));
         }
       } else if (grp === 'HQ') {
         const allOn = buckets.hq.every((n) => rcpPicker.selected.has(n));
@@ -2404,10 +2464,29 @@
     $('rcpListBody').addEventListener('change', (e) => {
       const chk = e.target.closest('input[data-rcp-name]');
       if (!chk) return;
+      const buckets = getAllRecipientBuckets();
       const name = chk.dataset.rcpName;
-      if (chk.checked) rcpPicker.selected.add(name);
-      else rcpPicker.selected.delete(name);
-      $('rcpCountText').textContent = `${rcpPicker.selected.size} selected`;
+      if (name === RCP_GROUP_LABELS.ALL_BPO) {
+        if (chk.checked) {
+          rcpPicker.selected.add(name);
+          buckets.bpos.forEach((n) => rcpPicker.selected.add(n));
+        } else {
+          rcpPicker.selected.delete(name);
+          buckets.bpos.forEach((n) => rcpPicker.selected.delete(n));
+        }
+      } else if (name === RCP_GROUP_LABELS.ALL_BEEO) {
+        if (chk.checked) {
+          rcpPicker.selected.add(name);
+          buckets.beeos.forEach((n) => rcpPicker.selected.add(n));
+        } else {
+          rcpPicker.selected.delete(name);
+          buckets.beeos.forEach((n) => rcpPicker.selected.delete(n));
+        }
+      } else {
+        if (chk.checked) rcpPicker.selected.add(name);
+        else rcpPicker.selected.delete(name);
+        syncRecipientGroupFlags(buckets);
+      }
       renderRecipientPicker();
     });
     const addNewRecipientFromModal = () => withBusy($('rcpAddNewBtn'), async () => {
@@ -2426,7 +2505,7 @@
     $('rcpNewInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addNewRecipientFromModal(); } });
     $('rcpClearBtn').addEventListener('click', () => { rcpPicker.selected.clear(); renderRecipientPicker(); });
     $('rcpApplyBtn').addEventListener('click', () => {
-      const ordered = Array.from(rcpPicker.selected);
+      const ordered = buildAppliedRecipientLines(getAllRecipientBuckets());
       const formatted = formatSelectedRecipients(ordered, rcpPicker.numbered);
       if (rcpPicker.target === 'copy') state.draftForm.copyToText = formatted;
       else state.draftForm.addresseeText = formatted;
