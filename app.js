@@ -231,6 +231,9 @@
       const data = JSON.parse(await res.text());
       if (data && data.ok && Array.isArray(data.documents)) {
         state.publicDocsLive = data.documents;
+        if (Array.isArray(data.offices) && !state.user) {
+          state.data.offices = data.offices.map((o) => ({ OfficeId: o.id, ShortName: o.name, OfficeName: o.name }));
+        }
         try { localStorage.setItem(CFG.PUBLIC_CACHE_KEY, JSON.stringify(data)); } catch (e) { /* ignore */ }
         if (state.view === 'public') renderPublic();
       }
@@ -283,8 +286,8 @@
 
   /* -------------------- Public Feed Projection -------------------- */
   function publicDocuments() {
-    if (!IS_DEMO && Array.isArray(state.publicDocsLive)) {
-      return state.publicDocsLive.map((d) => ({
+    if (!IS_DEMO) {
+      return (state.publicDocsLive || []).map((d) => ({
         id: d.id, serial: d.serial, title: d.title, office: d.office,
         format: d.format, intervention: d.intervention,
         dateIso: d.issueDateIso, dateLabel: d.issueDate || fmtDate(d.issueDateIso),
@@ -1801,7 +1804,9 @@
   });
 
   document.addEventListener('DOMContentLoaded', async () => {
-    state.data = loadDemoState();
+    state.data = IS_DEMO
+      ? loadDemoState()
+      : { offices: [], officeStaff: [], people: [], interventions: [], categories: [], inward: [], outward: [], incomingDispatches: [], verbal: [], drafts: [] };
     $('authBtn').addEventListener('click', async () => {
       if (state.user) {
         if (!IS_DEMO && state.session) { try { await apiCall('auth.signOut', {}); } catch (e) { /* ignore */ } }

@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE_NAME = 'dakmitra-shell-v2';
+const CACHE_NAME = 'dakmitra-shell-v3';
 const STATIC_ASSETS = [
   './icons/favicon-32.png',
   './icons/logo-192.png',
