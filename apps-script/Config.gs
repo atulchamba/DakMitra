@@ -122,7 +122,40 @@ const ENUMS = {
     'Request for information / data',
     'Letter to an office',
     'Other'
-  ]
+  ],
+  ISSUE_MODES: ['Email', 'By hand', 'Post', 'Registered post', 'Speed post', 'Fax'],
+  FIXED_SENDERS: {
+    diet: {
+      id: 'diet',
+      label: 'Principal, DIET Chamba',
+      prefix: 'EDN-CHM-DIET-',
+      color: '#7A1C1C',
+      accent: '#C98A2B',
+      title: 'District Institute of Education and Training (DIET)',
+      subtitle: 'Chamba at Saru, District Chamba, Himachal Pradesh',
+      signatureLines: [
+        'Principal',
+        'District Institute of Education and Training,',
+        'Chamba at Saru, District Chamba,',
+        'Himachal Pradesh.'
+      ]
+    },
+    dpo: {
+      id: 'dpo',
+      label: 'District Project Officer (Samagra Shiksha)',
+      prefix: 'EDN-CHM-SS-',
+      color: '#0B3D91',
+      accent: '#E39A1B',
+      title: 'Office of the District Project Officer (Samagra Shiksha)',
+      subtitle: 'DIET Chamba at Saru, District Chamba, Himachal Pradesh',
+      signatureLines: [
+        'District Project Officer (SS)-cum-',
+        'Deputy Director of School Education (Quality),',
+        'DIET Chamba at Saru, District Chamba,',
+        'Himachal Pradesh.'
+      ]
+    }
+  }
 };
 
 /**
@@ -312,6 +345,22 @@ const SCHEMA = {
       'IssueByDate', 'IssuedOn', 'Mode', 'IssuedBy',
       'SoftCopyFileId', 'SoftCopyUrl', 'SignedFileId', 'SignedUrl',
       'Status', 'CreatedAt', 'UpdatedAt'
+    ]
+  },
+  LetterSources: {
+    name: 'LetterSources',
+    textCols: ['SourceId', 'DocId', 'FileId', 'OfficeId'],
+    headers: [
+      'SourceId', 'DocId', 'FileId', 'OfficeId', 'SenderKey',
+      'Language', 'SourceJson', 'CreatedBy', 'CreatedAt', 'UpdatedAt'
+    ]
+  },
+  Addressees: {
+    name: 'Addressees',
+    textCols: ['AddresseeId', 'SeniorityOrder'],
+    headers: [
+      'AddresseeId', 'SeniorityOrder', 'OfficeName',
+      'ForActionDefault', 'IsBlockGroup', 'Active', 'UpdatedAt'
     ]
   }
 };

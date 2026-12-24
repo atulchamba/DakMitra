@@ -96,7 +96,14 @@ function doPost(e) {
       'letters.atr': function () { return reportLetterAtr_(ctx, payload); },
       'letters.review': function () { return reviewLetterAction_(ctx, payload); },
       'letters.newLetter': function () { return createNewLetterForReview_(ctx, payload); },
-      'letters.checkRanges': function () { return resolveDocNumbersForUser_(ctx, payload.raw || ''); }
+      'letters.checkRanges': function () { return resolveDocNumbersForUser_(ctx, payload.raw || ''); },
+      'letters.saveSource': function () { return saveLetterSource_(ctx, payload); },
+      'diary.queue': function () { return listUnnumberedDiary_(ctx); },
+      'diary.assignNo': function () { return assignDiaryNumber_(ctx, payload); },
+      'despatch.issue': function () { return recordDespatchIssue_(ctx, payload); },
+      'despatch.uploadSigned': function () { return uploadFinalSignedLetter_(ctx, payload); },
+      'addressees.list': function () { return listAddressees_(); },
+      'addressees.save': function () { return saveAddressee_(ctx, payload); }
     };
 
     if (!Object.prototype.hasOwnProperty.call(routes, action)) {

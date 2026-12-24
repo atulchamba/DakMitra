@@ -54,7 +54,7 @@ vm.runInContext(fs.readFileSync(path.join(ROOT, 'apps-script', 'Config.gs'), 'ut
 vm.runInContext(fs.readFileSync(path.join(ROOT, 'apps-script', 'Core.gs'), 'utf8'), sandbox);
 
 const schemaKeys = Object.keys(vm.runInContext('SCHEMA', sandbox));
-assert.strictEqual(schemaKeys.length, 20, `Expected 20 normalized tabs, got ${schemaKeys.length}`);
+assert.strictEqual(schemaKeys.length, 22, `Expected 22 normalized tabs, got ${schemaKeys.length}`);
 const formats = vm.runInContext('ENUMS.MANUAL_FORMATS', sandbox);
 assert.deepStrictEqual(
   Array.from(formats),
@@ -65,7 +65,7 @@ const seedOffices = Array.from(vm.runInContext('getSeedOffices_()', sandbox));
 assert.strictEqual(seedOffices.length, 32, 'Expected DPO + DIET + 15 BPO + 15 BEEO = 32 pilot offices');
 const uniqueOfficeIds = new Set(seedOffices.map((o) => o.OfficeId));
 assert.strictEqual(uniqueOfficeIds.size, 32, 'Duplicate OfficeId detected');
-console.log('PASS: 20 normalized sheet tabs, 6 HP manual formats, and 32 unique pilot offices verified.');
+console.log('PASS: 22 normalized sheet tabs, 6 HP manual formats, and 32 unique pilot offices verified.');
 
 // 4. Validate Core security & helper utilities
 assert.strictEqual(sandbox.escapeHtml_('<script>"x"</script>'), '&lt;script&gt;&quot;x&quot;&lt;/script&gt;');
@@ -202,10 +202,10 @@ assert.doesNotThrow(() => authSandbox.assertNotLastAdmin_('admin1@test.in', 'off
 
 const htmlSrc = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
 const swSrc = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-assert.ok(htmlSrc.includes('strings.js?v=19') && htmlSrc.includes('documents.js?v=19') && htmlSrc.includes('letters.js?v=19'), 'Expected v=19 scripts in index.html');
+assert.ok(htmlSrc.includes('strings.js?v=20') && htmlSrc.includes('documents.js?v=20') && htmlSrc.includes('letters.js?v=20'), 'Expected v=20 scripts in index.html');
 assert.ok(htmlSrc.includes('#0E5A4F'), 'Expected evergreen #0E5A4F theme-color');
-assert.ok(swSrc.includes('dakmitra-shell-v19') && swSrc.includes('SKIP_WAITING'), 'Expected SW v19 with SKIP_WAITING');
-console.log('PASS: Phase 1 strings, canonical role mapping, clerk/owner detection, safeguards, and SW v19 verified.');
+assert.ok(swSrc.includes('dakmitra-shell-v20') && swSrc.includes('SKIP_WAITING'), 'Expected SW v20 with SKIP_WAITING');
+console.log('PASS: Phase 1 strings, canonical role mapping, clerk/owner detection, safeguards, and SW v20 verified.');
 
 // 11. Phase 2 checks: permanent numbering, magic bytes, IST window, RBAC, public filter/number search
 const docsDb = {
@@ -332,3 +332,46 @@ const closeRes = letSandbox.reviewLetterAction_(offCtx, { actionId: 'a1', decisi
 assert.strictEqual(closeRes.action.State, 'Closed');
 assert.strictEqual(letDb.DespatchRegister[0].Status, 'Ready to issue');
 console.log('PASS: Phase 3 range parser, WhatsApp links, 3 PM issue-by rule, quota-safe save, overdue delay check, duplicate block, and state machine verified.');
+
+// 13. Phase 4 checks: dual senders, duplicate To/Copy-to block, for n/a please, Hindi stop, auto-tighten & anti-orphan signature, LetterNo auto-fill
+const dspSandbox = {
+  console, Date, Math, String, Number, Object, Array, RegExp, JSON,
+  Utilities: { formatDate: (d) => d.toISOString().slice(0, 10) }
+};
+vm.createContext(dspSandbox);
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'apps-script', 'Config.gs'), 'utf8'), dspSandbox);
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'apps-script', 'Core.gs'), 'utf8'), dspSandbox);
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'apps-script', 'AiStudio.gs'), 'utf8'), dspSandbox);
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'apps-script', 'Despatch.gs'), 'utf8'), dspSandbox);
+
+assert.strictEqual(vm.runInContext('ENUMS.FIXED_SENDERS.diet.prefix', dspSandbox), 'EDN-CHM-DIET-');
+assert.strictEqual(vm.runInContext('ENUMS.FIXED_SENDERS.dpo.prefix', dspSandbox), 'EDN-CHM-SS-');
+assert.strictEqual(dspSandbox.autoFillLetterNo_('EDN-CHM-SS-', '412'), 'EDN-CHM-SS-412');
+assert.throws(() => dspSandbox.assertNoDuplicateToAndCopy_(['BEEO Chamba'], ['BEEO Chamba']), /cannot also be in "Copy to"/i);
+assert.strictEqual(dspSandbox.formatCopyToLine_('BPO Chamba', true, 82), 'BPO Chamba, for necessary action please.');
+assert.strictEqual(dspSandbox.formatCopyToLine_('The Director of Higher Education, Himachal Pradesh, Shimla, District Shimla', true, 82).endsWith(', for n/a please.'), true);
+assert.deepStrictEqual(Array.from(dspSandbox.formatAddresseeBlock_(['बीईईओ चंबा', 'जिला चंबा'], true)), ['बीईईओ चंबा,', 'जिला चंबा।']);
+assert.strictEqual(dspSandbox.chooseOptimalLineSpacing_('x'.repeat(500)), 1.15);
+assert.strictEqual(dspSandbox.chooseOptimalLineSpacing_('x'.repeat(1900)), 1.05);
+const sampleHtml = dspSandbox.buildSpecLetterHtml_({
+  senderKey: 'diet',
+  priority: 'Urgent',
+  letterNo: 'EDN-CHM-DIET-55',
+  date: '2026-12-24',
+  addressees: ['BEEO Chamba', 'District Chamba'],
+  subject: 'Workshop',
+  refLine: 'No. ABC/12 dated 20-12-2026',
+  bodyText: 'Paragraph one.\n\nParagraph two.',
+  officerName: 'Sh. Test',
+  officerPhone: '01899-222111',
+  enclosures: ['Schedule'],
+  earlierLetters: ['Memo 12 dated 01-12-2026'],
+  copyItems: [{ name: 'BPO Chamba', forAction: true }]
+});
+assert.ok(sampleHtml.includes('#7a1c1c') || sampleHtml.includes('#7A1C1C'), 'Expected dark red DIET color');
+assert.ok(sampleHtml.includes('URGENT'), 'Expected priority mark');
+assert.ok(sampleHtml.includes('page-break-inside:avoid'), 'Expected anti-orphan signature rule');
+assert.ok(sampleHtml.includes('Encl.-1:'), 'Expected Encl.-1 count');
+assert.ok(sampleHtml.includes('(i) Memo 12'), 'Expected earlier letters roman numbering');
+assert.ok(sampleHtml.includes('Endst. No. EDN-CHM-DIET-55'), 'Expected Endst. No.');
+console.log('PASS: Phase 4 dual senders, To/Copy-to dedup, for n/a shortening, Hindi stop, auto-tighten spacing, anti-orphan signature, and LetterNo auto-fill verified.');

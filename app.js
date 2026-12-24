@@ -3589,6 +3589,13 @@
                 <span>${esc(d.Priority)}</span>
                 ${d.ApprovedBy ? `<span>Approved by ${esc(d.ApprovedBy)}</span>` : ''}
                 ${d.DespatchNo ? `<span class="mono">Despatch ${esc(d.DespatchNo)}</span>` : '<span>Awaiting Despatch No.</span>'}
+                ${d.LetterNo ? `<span class="mono">${esc(d.LetterNo)}</span>` : ''}
+              </div>
+              <div class="doc-row-actions">
+                <button type="button" class="btn btn-xs" data-dsp-issue="${esc(d.DespatchId)}">Record issue</button>
+                <button type="button" class="btn btn-secondary btn-xs" data-dsp-signed="${esc(d.DespatchId)}">Upload final letter</button>
+                ${safeUrl(d.SoftCopyUrl) ? `<a class="btn btn-ghost btn-xs" href="${esc(safeUrl(d.SoftCopyUrl))}" target="_blank" rel="noopener">Soft copy</a>` : ''}
+                ${safeUrl(d.SignedUrl) ? `<a class="btn btn-ghost btn-xs" href="${esc(safeUrl(d.SignedUrl))}" target="_blank" rel="noopener">Signed copy</a>` : ''}
               </div>
             </div>`;
           }).join('')}</div>`
@@ -3656,6 +3663,7 @@
         <div class="head-actions">
           ${isPubOrAdmin ? `<button type="button" class="btn btn-sm" id="letAssignBtn">+ Send for action</button>` : ''}
           <button type="button" class="btn btn-secondary btn-sm" id="letNewBtn">+ New letter</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="letDiaryQBtn">Diary queue</button>
           <button type="button" class="btn btn-ghost btn-sm" id="letRefreshBtn">Refresh</button>
         </div>
       </div>
@@ -3671,7 +3679,10 @@
 
     if ($('letAssignBtn')) $('letAssignBtn').addEventListener('click', () => openAssignLetterDrawer());
     $('letNewBtn').addEventListener('click', () => openNewLetterDrawer());
+    $('letDiaryQBtn').addEventListener('click', () => openDiaryQueueDrawer());
     $('letRefreshBtn').addEventListener('click', () => loadLettersData(true));
+    $('mainContent').querySelectorAll('[data-dsp-issue]').forEach((b) => b.addEventListener('click', () => openRecordIssueDrawer(b.dataset.dspIssue)));
+    $('mainContent').querySelectorAll('[data-dsp-signed]').forEach((b) => b.addEventListener('click', () => openUploadSignedDrawer(b.dataset.dspSigned)));
     $('mainContent').querySelectorAll('[data-let-tab]').forEach((b) => b.addEventListener('click', () => { state.lettersTab = b.dataset.letTab; renderLetters(); }));
     $('mainContent').querySelectorAll('[data-let-atr]').forEach((b) => b.addEventListener('click', () => openReportAtrDrawer(b.dataset.letAtr)));
     $('mainContent').querySelectorAll('[data-let-prob]').forEach((b) => b.addEventListener('click', () => openReceiptProblemDrawer(b.dataset.letProb)));
@@ -3956,6 +3967,132 @@
       ${DM_LET ? DM_LET.renderHistoryHtml(a.history || [], esc, fmtDate) : ''}
     `;
     $('drawerBackdrop').hidden = false;
+  }
+
+  function openRecordIssueDrawer(despatchId) {
+    const d = ((state.lettersData && state.lettersData.toIssue) || []).find((x) => x.DespatchId === despatchId);
+    if (!d) return;
+    $('drawerTitle').textContent = `Record Issue ${d.DocNo ? '· #' + d.DocNo : ''}`;
+    $('drawerBody').innerHTML = `
+      <p class="small muted" style="margin:0 0 12px">${esc(d.Subject)}</p>
+      <form id="recIssueForm" class="form-grid">
+        <div class="field"><label for="riSender">Sender prefix</label>
+          <select id="riSender">
+            <option value="EDN-CHM-SS-">EDN-CHM-SS- (DPO SS, dark blue)</option>
+            <option value="EDN-CHM-DIET-">EDN-CHM-DIET- (Principal DIET, dark red)</option>
+          </select>
+        </div>
+        <div class="field"><label for="riNo">Despatch No. (manual) *</label><input id="riNo" class="mono" required placeholder="e.g. 412"></div>
+        <div class="field form-full"><label for="riLetNo">Letter No. as signed *</label><input id="riLetNo" class="mono" required value="EDN-CHM-SS-"></div>
+        <div class="field"><label for="riDate">Issued on *</label><input id="riDate" type="date" required value="${todayIso()}"></div>
+        <div class="field"><label for="riMode">Mode *</label>
+          <select id="riMode">${['Email', 'By hand', 'Post', 'Registered post', 'Speed post', 'Fax'].map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join('')}</select>
+        </div>
+        <div class="field form-full"><label for="riSigned">Optional scanned signed letter (PDF / JPG / PNG)</label><input id="riSigned" type="file" accept=".pdf,image/*"></div>
+        <div class="form-full" style="display:flex;justify-content:flex-end;gap:8px">
+          <button type="button" class="btn btn-secondary btn-sm" id="riCancelBtn">Cancel</button>
+          <button type="submit" class="btn btn-sage btn-sm" id="riSaveBtn">Record issue</button>
+        </div>
+      </form>
+    `;
+    $('drawerBackdrop').hidden = false;
+    const syncAuto = () => {
+      const p = $('riSender').value;
+      const n = $('riNo').value.trim();
+      if (/[-\/]$/.test(p)) $('riLetNo').value = p + n;
+    };
+    $('riSender').addEventListener('change', syncAuto);
+    $('riNo').addEventListener('input', syncAuto);
+    $('riCancelBtn').addEventListener('click', () => { $('drawerBackdrop').hidden = true; });
+    $('recIssueForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      withBusy($('riSaveBtn'), async () => {
+        try {
+          const sf = $('riSigned').files && $('riSigned').files[0];
+          const res = await apiCall('despatch.issue', {
+            despatchId,
+            officePrefix: $('riSender').value,
+            despatchNo: $('riNo').value.trim(),
+            letterNo: $('riLetNo').value.trim(),
+            issuedOn: $('riDate').value,
+            mode: $('riMode').value,
+            signedFile: sf ? await readFileAsBase64(sf) : null
+          });
+          $('drawerBackdrop').hidden = true;
+          toast(res.message || 'Issue recorded.');
+          await loadLettersData(true);
+        } catch (err) { toast(err.message); }
+      });
+    });
+  }
+
+  function openUploadSignedDrawer(despatchId) {
+    $('drawerTitle').textContent = 'Upload final signed letter';
+    $('drawerBody').innerHTML = `
+      <p class="small muted" style="margin:0 0 12px">The signed copy becomes the main file. Any unnumbered draft is kept privately.</p>
+      <form id="upSigForm" class="form-grid">
+        <div class="field form-full"><label for="usFile">Scanned signed letter *</label><input id="usFile" type="file" required accept=".pdf,image/*"></div>
+        <div class="form-full" style="display:flex;justify-content:flex-end;gap:8px">
+          <button type="button" class="btn btn-secondary btn-sm" id="usCancelBtn">Cancel</button>
+          <button type="submit" class="btn btn-sage btn-sm" id="usSaveBtn">Upload</button>
+        </div>
+      </form>
+    `;
+    $('drawerBackdrop').hidden = false;
+    $('usCancelBtn').addEventListener('click', () => { $('drawerBackdrop').hidden = true; });
+    $('upSigForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const f = $('usFile').files && $('usFile').files[0];
+      if (!f) { toast('Choose a file first.'); return; }
+      withBusy($('usSaveBtn'), async () => {
+        try {
+          const res = await apiCall('despatch.uploadSigned', { despatchId, file: await readFileAsBase64(f) });
+          $('drawerBackdrop').hidden = true;
+          toast(res.message || 'Signed copy uploaded.');
+          await loadLettersData(true);
+        } catch (err) { toast(err.message); }
+      });
+    });
+  }
+
+  async function openDiaryQueueDrawer() {
+    $('drawerTitle').textContent = 'Unnumbered Diary Queue';
+    $('drawerBody').innerHTML = '<p class="small muted">Loading queue…</p>';
+    $('drawerBackdrop').hidden = false;
+    try {
+      const res = IS_DEMO ? { items: [] } : await apiCall('diary.queue', {});
+      const items = res.items || [];
+      if (!items.length) {
+        $('drawerBody').innerHTML = '<div class="empty-state">No unnumbered letters waiting in the Diary Register.</div>';
+        return;
+      }
+      $('drawerBody').innerHTML = `<div class="rcp-list">${items.map((it) => `
+        <div class="rcp-row" style="flex-direction:column;align-items:stretch;gap:6px">
+          <div><strong>${esc(it.Subject)}</strong><div class="tiny muted">Doc #${esc(it.DocNo)} · ${esc(it.FromSender || '')}</div></div>
+          <div style="display:flex;gap:8px">
+            <input type="text" class="mono" data-dq-input="${esc(it.DiaryId)}" placeholder="Diary No. from paper register" style="flex:1;padding:6px 8px;border:1px solid var(--line-strong);border-radius:8px;background:var(--surface)">
+            <button type="button" class="btn btn-sm" data-dq-save="${esc(it.DiaryId)}">Save</button>
+          </div>
+        </div>
+      `).join('')}</div>`;
+      $('drawerBody').querySelectorAll('[data-dq-save]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const id = btn.dataset.dqSave;
+          const inp = $('drawerBody').querySelector(`[data-dq-input="${CSS.escape(id)}"]`);
+          const val = inp ? inp.value.trim() : '';
+          if (!val) { toast('Enter a Diary No.'); return; }
+          withBusy(btn, async () => {
+            try {
+              const r = await apiCall('diary.assignNo', { diaryId: id, diaryNo: val });
+              toast(r.message || 'Diary No. saved.');
+              openDiaryQueueDrawer();
+            } catch (err) { toast(err.message); }
+          });
+        });
+      });
+    } catch (err) {
+      $('drawerBody').innerHTML = `<div class="field-warn">${esc(err.message)}</div>`;
+    }
   }
 
   /* -------------------- View: Saved (Device-Only Favourites) -------------------- */
